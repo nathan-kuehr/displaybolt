@@ -1,12 +1,16 @@
 ---
 AccessModifierOffset: -4
-AlignAfterOpenBracket: DontAlign
+AlignAfterOpenBracket: Align
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+AlignTrailingComments: true
 AlignConsecutiveAssignments:
   Enabled: true
   AlignCompound: true
 AlignConsecutiveBitFields:
   Enabled: true
-AlignConsecutiveDeclarations: {}
 AlignConsecutiveMacros:
   Enabled: true
 AlignConsecutiveShortCaseStatements:
