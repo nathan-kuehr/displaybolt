@@ -26,18 +26,28 @@ typedef struct FrameBuffer {
     uint8_t *map;    // mapped buffer
 } FrameBuffer;
 
-/// @brief
-typedef struct DisplayImpl {
-    Display         public;
-    bool            init;
-    int             drm;
+typedef struct DisplayDRMContext {
+    int             fd;
+    drmModeModeInfo mode;
     uint32_t        crtc, conn;
     drmModeCrtc    *saved_crtc;
-    FrameBuffer     fbufs[2];
-    uint8_t         front;
     drmEventContext event_ctx;
-    bool            flip_pending;
-    uint64_t        flip_ts;
+} DisplayDRMContext;
+
+/// @brief
+typedef struct DisplayImpl {
+    Display public;
+    bool    init;
+
+    /// @brief DRM context handles
+    DisplayDRMContext drm_ctx;
+
+    FrameBuffer fbufs[2];
+    uint8_t     front;
+    bool        flip_pending;
+    uint64_t    flip_ts;
+
+    /// @brief Signalling handles
     struct {
         bool                  running;
         volatile sig_atomic_t stop_requested;
@@ -63,9 +73,11 @@ static void FrameBuffer_destroy(FrameBuffer *fb, int drm);
 static int openDRM(void) {
     int drm;
     if ((drm = open(GRAPHICS_CARD_PATH, O_RDWR | O_CLOEXEC)) < 0) {
+        int err = errno;
         perror(GRAPHICS_CARD_PATH);
-        return -errno;
+        return -err;
     }
+    drmDropMaster(drm);
     return drm;
 }
 static drmModeConnector *getConnector(int drm, const drmModeRes *res) {
@@ -116,15 +128,69 @@ static void signalHandler(int sig) {
     display.sig.interrupt_intercepted = true;
 }
 
+static void resetSwapchain(DisplayImpl *d) {
+    memset(d->fbufs[0].map, 0, d->fbufs[0].size);
+    memset(d->fbufs[1].map, 0, d->fbufs[1].size);
+
+    d->front        = 0;
+    d->public.px    = (Pixel *) d->fbufs[1].map;
+    d->flip_pending = false;
+    d->flip_ts      = 0;
+}
+
 
 const Display *Display_open(Display_Resolution r) {
     if (display.init) return &display.public;
 
-    DisplayImpl d = {.drm = openDRM()};
-    if (d.drm < 0) return NULL;
+    DisplayImpl d = {0};
+
+    // Open DRM as non-master
+    int drm;
+    if ((drm = openDRM()) < 0) {
+        return NULL;
+    }
 
     drmModeRes       *res  = NULL;
     drmModeConnector *conn = NULL;
+    if (!(res = drmModeGetResources(drm))) {
+        perror("getresources");
+        goto fail;
+    }
+    if (!(conn = getConnector(drm, res))) goto fail;
+    drmModeEncoder *enc = drmModeGetEncoder(drm, conn->encoder_id);
+
+    d.drm_ctx = (DisplayDRMContext){
+        .fd         = drm,
+        .mode       = getMode(conn, r),
+        .crtc       = (enc && enc->crtc_id) ? enc->crtc_id : res->crtcs[0],
+        .conn       = conn->connector_id,
+        .saved_crtc = NULL,
+        .event_ctx =
+            (drmEventContext){.version = 2, .page_flip_handler = flipHandler},
+    };
+
+
+    drmModeFreeEncoder(enc);
+    drmModeFreeConnector(conn);
+    drmModeFreeResources(res);
+    conn = NULL;
+    res  = NULL;
+
+    // Create frame buffers
+    r = (Display_Resolution){.w = d.drm_ctx.mode.hdisplay,
+                             .h = d.drm_ctx.mode.vdisplay};
+    if (FrameBuffer_create(&d.fbufs[0], drm, r) < 0
+        || FrameBuffer_create(&d.fbufs[1], drm, r) < 0) {
+        goto fail;
+    }
+
+    d.public = (Display){
+        .px          = NULL, // resetSwapchain sets it
+        .stride      = d.fbufs[1].pitch / sizeof(Pixel),
+        .res         = r,
+        .has_control = false,
+    };
+    resetSwapchain(&d);
 
     // Signaling handlers
     struct sigaction sa = {.sa_handler = signalHandler};
@@ -132,98 +198,104 @@ const Display *Display_open(Display_Resolution r) {
     sigaction(SIGINT, &sa, &d.sig.old_sigint);
     sigaction(SIGTERM, &sa, &d.sig.old_sigterm);
 
-    if (!(res = drmModeGetResources(d.drm))) {
-        perror("getresources");
-        goto fail;
-    }
-    if (!(conn = getConnector(d.drm, res))) goto fail;
-
-    drmModeModeInfo mode = getMode(conn, r);
-
-    r = (Display_Resolution){.w = mode.hdisplay, .h = mode.vdisplay};
-
-    // Get CTRC and connector IDs
-    drmModeEncoder *enc = drmModeGetEncoder(d.drm, conn->encoder_id);
-    d.crtc              = (enc && enc->crtc_id) ? enc->crtc_id : res->crtcs[0];
-    d.conn              = conn->connector_id;
-
-    drmModeFreeEncoder(enc);
-    drmModeFreeConnector(conn);
-    conn = NULL;
-    drmModeFreeResources(res);
-    res = NULL;
-
-    // Store old CTRC settings
-    d.saved_crtc = drmModeGetCrtc(d.drm, d.crtc);
-
-    // Create frame buffers
-    if (FrameBuffer_create(&d.fbufs[0], d.drm, r) < 0
-        || FrameBuffer_create(&d.fbufs[1], d.drm, r) < 0) {
-        goto fail;
-    }
-
-    // Setup pipeline
-    if (drmModeSetCrtc(d.drm, d.crtc, d.fbufs[0].id, 0, 0, &d.conn, 1, &mode)) {
-        perror("setcrtc");
-        goto fail;
-    }
-
-    d.front = 0;
-    d.event_ctx =
-        (drmEventContext){.version = 2, .page_flip_handler = flipHandler};
-    d.flip_pending = false;
-    d.flip_ts      = 0;
-
-    d.public = (Display){
-        .px     = (Pixel *) d.fbufs[1].map,
-        .stride = d.fbufs[1].pitch / sizeof(Pixel),
-        .res    = r,
-    };
-    d.sig.running = d.sig.stop_requested = d.sig.interrupt_intercepted = false;
-
     d.init = true;
 
     display = d;
     return &display.public;
 
 fail:
-    FrameBuffer_destroy(&d.fbufs[1], d.drm);
-    FrameBuffer_destroy(&d.fbufs[0], d.drm);
-    drmModeFreeCrtc(d.saved_crtc);
+    FrameBuffer_destroy(&d.fbufs[1], drm);
+    FrameBuffer_destroy(&d.fbufs[0], drm);
+    drmModeFreeCrtc(d.drm_ctx.saved_crtc);
     drmModeFreeConnector(conn);
     drmModeFreeResources(res);
-    close(d.drm);
-    sigaction(SIGINT, &d.sig.old_sigint, NULL);
-    sigaction(SIGTERM, &d.sig.old_sigterm, NULL);
+    close(drm);
     return NULL;
 }
 void Display_close(const Display *public) {
     DisplayImpl *d = (DisplayImpl *) public;
     if (!d || !d->init) return;
 
-    if (d->sig.running) return;
-    Display_acquireBuffer(public);
-
-    // Restore old ctrc
-    drmModeCrtc *s = d->saved_crtc;
-    if (s && s->mode_valid) {
-        drmModeSetCrtc(d->drm, s->crtc_id, s->buffer_id, s->x, s->y, &d->conn,
-                       1, &s->mode);
-    } else {
-        // Error -> turn off
-        drmModeSetCrtc(d->drm, d->crtc, 0, 0, 0, NULL, 0, NULL);
-    }
-    drmModeFreeCrtc(s);
+    Display_yieldControl(public);
 
     // Destroy frame buffers
-    FrameBuffer_destroy(&d->fbufs[0], d->drm);
-    FrameBuffer_destroy(&d->fbufs[1], d->drm);
+    FrameBuffer_destroy(&d->fbufs[0], d->drm_ctx.fd);
+    FrameBuffer_destroy(&d->fbufs[1], d->drm_ctx.fd);
 
     // Close drm, reset singleton
-    close(d->drm);
+    close(d->drm_ctx.fd);
     sigaction(SIGINT, &d->sig.old_sigint, NULL);
     sigaction(SIGTERM, &d->sig.old_sigterm, NULL);
     *d = (DisplayImpl){0};
+}
+
+int Display_takeControl(const Display *public) {
+    DisplayImpl *d = (DisplayImpl *) public;
+    if (!d || !d->init) return -EINVAL;
+
+    if (d->public.has_control) return 0;
+
+    // Get master access to drm
+    if (drmSetMaster(d->drm_ctx.fd)) {
+        int err = errno;
+        perror("drmSetMaster");
+        return -err;
+    }
+    resetSwapchain(d);
+
+    drmModeCrtc *old_saved_crtc = d->drm_ctx.saved_crtc;
+    d->drm_ctx.saved_crtc = drmModeGetCrtc(d->drm_ctx.fd, d->drm_ctx.crtc);
+
+    // Setup pipeline
+    if (drmModeSetCrtc(d->drm_ctx.fd, d->drm_ctx.crtc, d->fbufs[0].id, 0, 0,
+                       &d->drm_ctx.conn, 1, &d->drm_ctx.mode)) {
+        int err = errno;
+
+        drmModeFreeCrtc(d->drm_ctx.saved_crtc);
+        d->drm_ctx.saved_crtc = NULL;
+
+        drmDropMaster(d->drm_ctx.fd);
+        perror("setcrtc");
+        return -err;
+    }
+    drmModeFreeCrtc(old_saved_crtc);
+    d->public.has_control = true;
+    return 0;
+}
+
+int Display_yieldControl(const Display *public) {
+    DisplayImpl *d = (DisplayImpl *) public;
+    if (!d || !d->init) return -EINVAL;
+    if (d->sig.running) return -EBUSY; // exit run first
+    if (!d->public.has_control) return 0;
+
+    Display_acquireBuffer(public);
+
+    // Restore old ctrc
+    int          err = 0;
+    drmModeCrtc *s   = d->drm_ctx.saved_crtc;
+    if (s && s->mode_valid) {
+        if (drmModeSetCrtc(d->drm_ctx.fd, s->crtc_id, s->buffer_id, s->x, s->y,
+                           &d->drm_ctx.conn, 1, &s->mode)) {
+            err = errno;
+        }
+    } else {
+        // Error -> turn off
+        if (drmModeSetCrtc(d->drm_ctx.fd, d->drm_ctx.crtc, 0, 0, 0, NULL, 0,
+                           NULL)) {
+            err = errno;
+            fprintf(stderr, "Error while restoring old CTRC state.\n");
+        }
+    }
+    if (err) {
+        perror("restore ctrc");
+    }
+
+    drmModeFreeCrtc(s);
+    d->drm_ctx.saved_crtc = NULL;
+    drmDropMaster(d->drm_ctx.fd);
+    d->public.has_control = false;
+    return -err;
 }
 
 int Display_acquireBuffer(const Display *public) {
@@ -232,14 +304,15 @@ int Display_acquireBuffer(const Display *public) {
 
     int r;
     while (d->flip_pending) {
-        struct pollfd p = {.fd = d->drm, .events = POLLIN};
+        struct pollfd p = {.fd = d->drm_ctx.fd, .events = POLLIN};
 
         if ((r = poll(&p, 1, 1000)) == 0) {
             return -ETIMEDOUT;
         } else if (r < 0) {
             if (errno != EINTR) return -errno;
         } else {
-            if (drmHandleEvent(d->drm, &d->event_ctx) < 0) return -EIO;
+            if (drmHandleEvent(d->drm_ctx.fd, &d->drm_ctx.event_ctx) < 0)
+                return -EIO;
         }
     }
     return 0;
@@ -248,8 +321,9 @@ int Display_flipBuffer(const Display *public) {
     DisplayImpl *d = (DisplayImpl *) public;
     if (!d || !d->init) return -EINVAL;
 
-    int err = drmModePageFlip(d->drm, d->crtc, d->fbufs[!d->front].id,
-                              DRM_MODE_PAGE_FLIP_EVENT, d);
+    int err =
+        drmModePageFlip(d->drm_ctx.fd, d->drm_ctx.crtc, d->fbufs[!d->front].id,
+                        DRM_MODE_PAGE_FLIP_EVENT, d);
     if (!err) {
         d->flip_pending = true;
     }
@@ -260,6 +334,7 @@ int Display_run(const Display *public, Display_UpdateFn update,
                 Display_DrawFn draw, void *data) {
     DisplayImpl *d = (DisplayImpl *) public;
     if (!d || !d->init || d->sig.running) return -EINVAL;
+    if (!d->public.has_control) return -EPERM;
 
     d->sig.running = true;
 
@@ -269,14 +344,14 @@ int Display_run(const Display *public, Display_UpdateFn update,
     // Draw loop
     while (!d->sig.stop_requested) {
         if (update && !update(data)) break;
-        if (err = Display_acquireBuffer(public)) break;
+        if ((err = Display_acquireBuffer(public))) break;
 
         now  = d->flip_ts;
         dt   = (last && now) ? now - last : 0;
         last = now;
 
         if (!draw(public, dt, data)) break;
-        if (err = Display_flipBuffer(public)) break;
+        if ((err = Display_flipBuffer(public))) break;
     }
     d->sig.running        = false;
     d->sig.stop_requested = false;
@@ -295,7 +370,7 @@ int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
     if (!shadow || !d || !((DisplayImpl *) d)->init) return -EINVAL;
 
     // Clipping
-    if (x >= d->res.w || y >= d->res.h) return -1;
+    if (x >= d->res.w || y >= d->res.h) return -EINVAL;
     if (dx + x > d->res.w) dx = d->res.w - x;
     if (dy + y > d->res.h) dy = d->res.h - y;
 

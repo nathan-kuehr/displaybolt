@@ -15,9 +15,10 @@ typedef struct Display_Resolution {
 
 /// @brief Display handle
 typedef struct Display {
-    Pixel             *px;     ///< Backbuffer, valid until next page flip
-    uint32_t           stride; ///< Row stride in pixels
-    Display_Resolution res;    ///< Display resolution
+    Pixel             *px;          ///< Backbuffer, valid until next page flip
+    uint32_t           stride;      ///< Row stride in pixels
+    Display_Resolution res;         ///< Display resolution
+    bool               has_control; ///< Display is currently shown
 } Display;
 
 /// @brief Update callback for Display_run
@@ -37,6 +38,9 @@ typedef bool (*Display_DrawFn)(const Display *d, uint64_t dt_us, void *data);
 const Display *Display_open(Display_Resolution r);
 /// @brief Close the display and restore the original image
 void Display_close(const Display *d);
+
+int Display_takeControl(const Display *d);
+int Display_yieldControl(const Display *d);
 
 /// @brief Waits until the backbuffer is free
 /// @note Blocking.
@@ -58,8 +62,19 @@ int Display_run(const Display *d, Display_UpdateFn update, Display_DrawFn draw,
 /// @brief Terminates Display_run after the current frame
 void Display_stop(const Display *d);
 
-int  Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
-                  uint16_t dx, uint16_t dy);
+/// @brief Copies a rectangle from @p shadow into the back buffer at the same
+/// position.
+/// @note Call after acquire or in the run's draw callback.
+/// @param d       Open display.
+/// @param shadow  Full-frame source, `res.w * res.h` pixels, no row padding.
+/// @param x, y    Top-left corner in pixels.
+/// @param dx, dy  Width and height in pixels.
+/// @return 0 on success, -EINVAL on invalid arguments (e.g. off-screen).
+int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
+                 uint16_t dx, uint16_t dy);
+/// @brief Returns true if SIGINT or SIGTERM was received since open.
+/// @note The flag stays set after run returns, so the main loop can use it to
+/// shut down
 bool Display_wasInterruptIntercepted(const Display *d);
 
 #endif
