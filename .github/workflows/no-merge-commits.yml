@@ -1,0 +1,21 @@
+name: no-merge-commits
+
+on: pull_request
+
+jobs:
+  rebase-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Reject merge commits in branch
+        run: |
+          merges=$(git rev-list --merges "origin/${{ github.base_ref }}..HEAD")
+          if [ -n "$merges" ]; then
+            echo "::error::Branch contains merge commits. Update it with: git rebase origin/${{ github.base_ref }}"
+            git log --oneline --no-walk $merges
+            exit 1
+          fi
