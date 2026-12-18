@@ -25,10 +25,16 @@ typedef bool (*TCP_DispatchFn)(const TCPConnection *, void *data);
 /// event of a signal)
 int TCP_dispatchConnection(uint16_t port, TCP_DispatchFn dispatch, void *data);
 
+
 /// @brief Reads exactly @p n Bytes from open @p conn
 /// @return 0, -ECONNRESET if the other end has closed the connection, otherwise
 /// -errno
 int TCP_read(const TCPConnection *conn, void *dest, size_t n);
 
+/// @brief Causes TCP_read to abort with -ETIMEDOUT after @p ms if no complete
+/// data is received
+/// @param ms Timeout in milliseconds; 0 = no timeout
+/// @return 0 or -errno
+int TCP_setReadTimeout(const TCPConnection *conn, uint32_t ms);
 
 #endif // __TCP_CONN_H__
