@@ -77,4 +77,7 @@ int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
 /// shut down
 bool Display_wasInterruptIntercepted(const Display *d);
 
+/// @brief Returns the display handle if the display is opened, otherwise NULL
+const Display *Display_getHandle(void);
+
 #endif
