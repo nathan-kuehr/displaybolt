@@ -1,0 +1,89 @@
+#include "tcp-conn.h"
+
+#include <stdbool.h>
+#include <unistd.h>
+#include <errno.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netdb.h>
+
+static int create_ls(uint16_t port) {
+    int err, ls;
+
+    // Create basic TCP/IPv4 listening socket
+    if ((ls = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
+        err = errno;
+        perror("socket");
+        return -err;
+    }
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
+
+    struct sockaddr_in address = {.sin_family      = AF_INET,
+                                  .sin_addr.s_addr = INADDR_ANY,
+                                  .sin_port = htons((unsigned short) port)};
+
+    if (bind(ls, (void *) &address, sizeof(address)) || listen(ls, 1)) {
+        err = errno;
+        close(ls);
+        perror("bind/listen");
+        return -err;
+    }
+
+    return ls;
+}
+
+static void resolvePeerInfo(TCPConnection *conn) {
+    struct sockaddr_in address;
+    socklen_t          size = sizeof(address);
+
+    if (!conn) return;
+    if (getpeername(conn->s, (void *) &address, &size)) goto fail;
+    if (getnameinfo((void *) &address, sizeof(address), conn->peer,
+                    sizeof(conn->peer), conn->service, sizeof(conn->service),
+                    NI_NUMERICHOST | NI_NUMERICSERV))
+        goto fail;
+
+    return;
+fail:
+    sprintf(conn->peer, "?.?.?.?");
+    sprintf(conn->service, "?");
+}
+
+int TCP_dispatchConnection(uint16_t port, TCP_DispatchFn dispatch, void *data) {
+    int ls, err = 0;
+    if ((ls = create_ls(port)) < 0) {
+        return ls;
+    }
+
+    for (;;) {
+        TCPConnection conn = {.s = accept(ls, NULL, NULL)};
+        if (conn.s < 0) {
+            if (errno == ECONNABORTED) {
+                continue;
+            } else {
+                err = -errno;
+                break;
+            }
+        }
+        resolvePeerInfo(&conn);
+
+        bool keep_going = dispatch(&conn, data);
+        close(conn.s);
+        if (!keep_going) break;
+    }
+    close(ls);
+    return err;
+}
+
+int TCP_read(const TCPConnection *conn, void *dest, size_t n) {
+    if (!conn) return -EINVAL;
+
+    ssize_t r = recv(conn->s, dest, n, MSG_WAITALL);
+    if (r < 0) {
+        return -errno;
+    } else if ((size_t) r < n) {
+        return -ECONNRESET; // peer closed connection
+    }
+    return 0;
+}
