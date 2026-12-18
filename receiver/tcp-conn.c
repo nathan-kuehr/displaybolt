@@ -5,7 +5,9 @@
 #include <errno.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <netdb.h>
 
 static int create_ls(uint16_t port) {
@@ -17,6 +19,7 @@ static int create_ls(uint16_t port) {
         perror("socket");
         return -err;
     }
+    // Reuse old address
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
 
     struct sockaddr_in address = {.sin_family      = AF_INET,
@@ -86,4 +89,12 @@ int TCP_read(const TCPConnection *conn, void *dest, size_t n) {
         return -ECONNRESET; // peer closed connection
     }
     return 0;
+}
+
+int TCP_setReadTimeout(const TCPConnection *conn, uint32_t ms) {
+    if (!conn) return -EINVAL;
+
+    struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000};
+    return setsockopt(conn->s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) ? -errno
+                                                                        : 0;
 }

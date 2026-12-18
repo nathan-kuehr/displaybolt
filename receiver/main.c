@@ -7,6 +7,9 @@
 
 /* ---- Display and tiling ------------------------------------------------- */
 
+#define REFRESH_RATE   60                    // Hz
+#define FRAME_DURATION (1000 / REFRESH_RATE) // ms
+
 #define W 2560 // display width in px
 #define H 1440 // display height in px
 
@@ -143,6 +146,9 @@ bool dispatch_connection(const TCPConnection *conn, void *data) {
 
     printf("Connected: %s:%s\n", conn->peer, conn->service);
     ctx.tcp_conn = conn;
+
+    // Abort after 10 missed frames
+    TCP_setReadTimeout(conn, 10 * FRAME_DURATION);
 
     int err;
     if ((err = Display_takeControl(d)) != 0) {

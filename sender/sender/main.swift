@@ -1,3 +1,4 @@
+
 // main.swift
 import Foundation
 import ScreenCaptureKit
@@ -67,10 +68,21 @@ final class Sender: NSObject, SCStreamOutput {
         guard type == .screen,
               let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false)
                           as? [[SCStreamFrameInfo: Any]])?.first,
-              let st = info[.status] as? Int, SCFrameStatus(rawValue: st) == .complete,
-              let pb = CMSampleBufferGetImageBuffer(sb) else { return }
-        if busy { pending = pb; return }
-        send(pb)
+              let raw = info[.status] as? Int,
+              let status = SCFrameStatus(rawValue: raw) else { return }
+
+        // print(status.rawValue)   // debug: how often do .idle samples arrive?
+
+        switch status {
+        case .complete:
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            if busy { pending = pb; return }
+            send(pb)
+        case .idle:
+            if !busy { sendEmpty() }          // nothing changed → n_tiles = 0
+        default:
+            break
+        }
     }
 
     func send(_ pb: CVPixelBuffer) {
@@ -118,7 +130,20 @@ final class Sender: NSObject, SCStreamOutput {
         guard count > 0 else { return }
 
         withUnsafeBytes(of: count.littleEndian) { msg.replaceSubrange(8..<12, with: $0) }
+        transmit(msg)
+    }
 
+    /// Empty packet (n_tiles = 0): tells the receiver the sender is still alive.
+    func sendEmpty() {
+        frameId &+= 1
+        var msg = Data(capacity: 12)
+        msg.append(contentsOf: MAGIC)
+        msg.appendLE(frameId)
+        msg.appendLE(UInt32(0))
+        transmit(msg)
+    }
+
+    func transmit(_ msg: Data) {
         busy = true
         conn.send(content: msg, completion: .contentProcessed { [weak self] error in
             if let error { print("Senden fehlgeschlagen: \(error)") }
@@ -133,25 +158,35 @@ final class Sender: NSObject, SCStreamOutput {
 let sender = Sender()
 
 // MARK: - tcp reconnecting
+// Runs on sender.q, so `conn`, `first` and `busy` are only touched from one queue.
 
-let params = NWParameters.tcp
-(params.defaultProtocolStack.transportProtocol as! NWProtocolTCP.Options).noDelay = true
-let conn = NWConnection(host: host, port: PORT, using: params)
-conn.stateUpdateHandler = { state in
-    switch state {
-    case .ready:
-        print("verbunden")
-        sender.q.async { sender.first = true }          // after (re)connect -> send full frame to fill buffers
-    case .waiting(let e):
-        print("warte auf iMac: \(e)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { conn.restart() }
-    case .failed(let e):
-        print("Verbindung fehlgeschlagen: \(e)"); exit(1)
-    default:
-        break
+var conn: NWConnection!
+
+func connect() {
+    let params = NWParameters.tcp
+    (params.defaultProtocolStack.transportProtocol as! NWProtocolTCP.Options).noDelay = true
+    let c = NWConnection(host: host, port: PORT, using: params)
+    c.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+            print("verbunden")
+            sender.first = true                          // next frame is sent in full
+        case .waiting(let e):
+            print("warte auf iMac: \(e)")
+            sender.q.asyncAfter(deadline: .now() + 1) { c.restart() }
+        case .failed(let e):
+            print("Verbindung verloren: \(e)")           // e.g. after the Mac woke up
+            c.cancel()
+            sender.busy = false
+            sender.pending = nil
+            sender.q.asyncAfter(deadline: .now() + 1) { connect() }
+        default:
+            break
+        }
     }
+    conn = c
+    c.start(queue: sender.q)
 }
-conn.start(queue: .main)
 
 // MARK: - start stream
 
@@ -181,5 +216,6 @@ Task {
     try await s.startCapture()
     stream = s
     print("Capture läuft")
+    sender.q.async { connect() }
 }
 dispatchMain()
