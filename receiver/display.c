@@ -393,7 +393,7 @@ bool Display_wasInterruptIntercepted(const Display *public) {
 }
 
 const Display *Display_getHandle(void) {
-    return display.init ? display.public : NULL;
+    return display.init ? &display.public : NULL;
 }
 
 static int FrameBuffer_create(FrameBuffer *fb, int drm, Display_Resolution r) {
