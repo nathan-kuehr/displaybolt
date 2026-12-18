@@ -392,6 +392,10 @@ bool Display_wasInterruptIntercepted(const Display *public) {
     return (!d || !d->init) ? false : d->sig.interrupt_intercepted;
 }
 
+const Display *Display_getHandle(void) {
+    return display.init ? display.public : NULL;
+}
+
 static int FrameBuffer_create(FrameBuffer *fb, int drm, Display_Resolution r) {
     *fb = (FrameBuffer){0};
     int err;
