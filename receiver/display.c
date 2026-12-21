@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <unistd.h>
-#include <signal.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <stdbool.h>
@@ -15,6 +15,10 @@
 #include <xf86drmMode.h>
 
 #define GRAPHICS_CARD_PATH "/dev/dri/card0"
+
+
+_Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "atomic_bool must be lock-free");
+_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "pointers must be lock-free");
 
 
 /// @brief
@@ -47,12 +51,11 @@ typedef struct DisplayImpl {
     bool        flip_pending;
     uint64_t    flip_ts;
 
-    /// @brief Signalling handles
+    /// @brief Stop signalling, shared between threads
     struct {
-        bool                  running;
-        volatile sig_atomic_t stop_requested;
-        volatile sig_atomic_t interrupt_intercepted;
-        struct sigaction      old_sigint, old_sigterm;
+        atomic_bool running;
+        atomic_bool own_stop;           // default stop flag
+        atomic_bool *_Atomic stop_flag; // &own_stop or Display_setStopFlag
     } sig;
 } DisplayImpl;
 
@@ -123,9 +126,8 @@ static void flipHandler(int fd, unsigned seq, unsigned s, unsigned us,
     }
 }
 
-static void signalHandler(int sig) {
-    display.sig.stop_requested        = true;
-    display.sig.interrupt_intercepted = true;
+static bool stopRequested(DisplayImpl *d) {
+    return atomic_load(atomic_load(&d->sig.stop_flag));
 }
 
 static void resetSwapchain(DisplayImpl *d) {
@@ -192,15 +194,12 @@ const Display *Display_open(Display_Resolution r) {
     };
     resetSwapchain(&d);
 
-    // Signaling handlers
-    struct sigaction sa = {.sa_handler = signalHandler};
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &d.sig.old_sigint);
-    sigaction(SIGTERM, &sa, &d.sig.old_sigterm);
-
-    d.init = true;
-
+    d.init  = true;
     display = d;
+
+    atomic_init(&display.sig.running, false);
+    atomic_init(&display.sig.own_stop, false);
+    atomic_init(&display.sig.stop_flag, &display.sig.own_stop);
     return &display.public;
 
 fail:
@@ -224,8 +223,6 @@ void Display_close(const Display *public) {
 
     // Close drm, reset singleton
     close(d->drm_ctx.fd);
-    sigaction(SIGINT, &d->sig.old_sigint, NULL);
-    sigaction(SIGTERM, &d->sig.old_sigterm, NULL);
     *d = (DisplayImpl){0};
 }
 
@@ -266,7 +263,7 @@ int Display_takeControl(const Display *public) {
 int Display_yieldControl(const Display *public) {
     DisplayImpl *d = (DisplayImpl *) public;
     if (!d || !d->init) return -EINVAL;
-    if (d->sig.running) return -EBUSY; // exit run first
+    if (atomic_load(&d->sig.running)) return -EBUSY; // exit run first
     if (!d->public.has_control) return 0;
 
     Display_acquireBuffer(public);
@@ -333,16 +330,15 @@ int Display_flipBuffer(const Display *public) {
 int Display_run(const Display *public, Display_UpdateFn update,
                 Display_DrawFn draw, void *data) {
     DisplayImpl *d = (DisplayImpl *) public;
-    if (!d || !d->init || d->sig.running) return -EINVAL;
+    if (!d || !d->init) return -EINVAL;
     if (!d->public.has_control) return -EPERM;
-
-    d->sig.running = true;
+    if (atomic_exchange(&d->sig.running, true)) return -EBUSY;
 
     uint64_t dt, now, last = 0;
     int      err = 0;
 
     // Draw loop
-    while (!d->sig.stop_requested) {
+    while (!stopRequested(d)) {
         if (update && !update(data)) break;
         if ((err = Display_acquireBuffer(public))) break;
 
@@ -353,16 +349,17 @@ int Display_run(const Display *public, Display_UpdateFn update,
         if (!draw(public, dt, data)) break;
         if ((err = Display_flipBuffer(public))) break;
     }
-    d->sig.running        = false;
-    d->sig.stop_requested = false;
-
+    atomic_store(&d->sig.running, false);
     return err;
 }
 void Display_stop(const Display *public) {
     DisplayImpl *d = (DisplayImpl *) public;
-    if (d && d->init && d->sig.running) {
-        d->sig.stop_requested = true;
-    }
+    if (d && d->init) atomic_store(atomic_load(&d->sig.stop_flag), true);
+}
+void Display_setStopFlag(const Display *public, atomic_bool *flag) {
+    DisplayImpl *d = (DisplayImpl *) public;
+    if (d && d->init)
+        atomic_store(&d->sig.stop_flag, flag ? flag : &d->sig.own_stop);
 }
 
 int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
@@ -386,10 +383,10 @@ int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
     return 0;
 }
 
-bool Display_wasInterruptIntercepted(const Display *public) {
+bool Display_isStopRequested(const Display *public) {
     DisplayImpl *d = (DisplayImpl *) public;
 
-    return (!d || !d->init) ? false : d->sig.interrupt_intercepted;
+    return (!d || !d->init) ? false : stopRequested(d);
 }
 
 const Display *Display_getHandle(void) {

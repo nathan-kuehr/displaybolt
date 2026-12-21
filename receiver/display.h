@@ -1,6 +1,7 @@
 #ifndef __DISPLAY_H__
 #define __DISPLAY_H__
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -50,17 +51,21 @@ int Display_acquireBuffer(const Display *d);
 /// @return 0 or -errno
 int Display_flipBuffer(const Display *d);
 
-/// @brief Drawing loop until Display_stop, SIGINT/SIGTERM or false is returned
-/// by one of the callbacks
+/// @brief Drawing loop until Display_stop or false is returned by one of the
+/// callbacks
 /// @param update Update callback that is run during the waiting time for
 /// v-blank. Unsafe to write to the px buffer.
 /// @param draw Update callack that can be used to draw into the backbuf
-/// @note Replaces the handlers for SIGINT and SIGTERM at runtime
 /// @return 0 or -errno
 int Display_run(const Display *d, Display_UpdateFn update, Display_DrawFn draw,
                 void *data);
 /// @brief Terminates Display_run after the current frame
+/// @note Thread-safe and signal-safe
 void Display_stop(const Display *d);
+/// @brief Uses @p flag as stop flag instead of the display's own one
+/// @param flag Must stay valid until Display_close or the next call; NULL =
+/// back to the display's own flag
+void Display_setStopFlag(const Display *d, atomic_bool *flag);
 
 /// @brief Copies a rectangle from @p shadow into the back buffer at the same
 /// position.
@@ -72,10 +77,10 @@ void Display_stop(const Display *d);
 /// @return 0 on success, -EINVAL on invalid arguments (e.g. off-screen).
 int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
                  uint16_t dx, uint16_t dy);
-/// @brief Returns true if SIGINT or SIGTERM was received since open.
-/// @note The flag stays set after run returns, so the main loop can use it to
-/// shut down
-bool Display_wasInterruptIntercepted(const Display *d);
+/// @brief Returns true if the stop flag is set (Display_stop or the flag given
+/// to Display_setStopFlag)
+/// @note Thread-safe
+bool Display_isStopRequested(const Display *d);
 
 /// @brief Returns the display handle if the display is opened, otherwise NULL
 const Display *Display_getHandle(void);
