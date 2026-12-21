@@ -7,6 +7,7 @@
 //   ppm   artificial clock drift (default 0), e.g. 500 = send 0.05 % too fast
 //
 // Left channel 440 Hz, right channel 660 Hz – so you can check the channel order.
+// swift test.swift 10.0.0.2 7001
 
 import Foundation
 import Network

@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <string.h>
 
+
 // Audio device config
 #define ACCESS_FMT      SND_PCM_ACCESS_RW_INTERLEAVED
 #define SAMPLE_TYPE     SND_PCM_FORMAT_S16
@@ -19,10 +20,14 @@
 // Drift control (DC) config
 #define DC_ALPHA                  0.02
 #define DC_TARGET_BUFFER_LEVEL_MS 15
-#define DC_KP                     8.0                          // fps / ms
+#define DC_KP                     16.0                         // fps / ms
 #define DC_KI   (DC_KP * DC_KP / (4.0 * STREAM_RATE / 1000.0)) // fps / ms*s
 #define DC_UMAX 50.0                                           // fps
 
+#ifdef AUDIO_DC_DEBUG
+#define DC_DEBUG
+#define DC_DEBUG_FREQ 2 // Hz
+#endif                  // AUDIO_DC_DEBUG
 
 #define frames_to_ms(f, as_type)  (as_type)((double) (f) * 1000 / STREAM_RATE)
 #define ms_to_frames(ms, as_type) (as_type)((double) (ms) * STREAM_RATE / 1000)
@@ -49,6 +54,13 @@ typedef struct AudioDriftCtrl {
     double avg_level_ms;
     double e_int; // [ms*s]
     double accum_frames;
+
+#ifdef DC_DEBUG
+    struct {
+        double t; // [s] since last print
+        int    drops, dups;
+    } debug;
+#endif
 } AudioDriftCtrl;
 
 typedef struct AudioALSAContext {
@@ -66,14 +78,6 @@ typedef struct AudioImpl {
 
     /// @brief Drift control & state vars
     AudioDriftCtrl drift_ctrl;
-
-    /// @brief Signalling handles
-    struct {
-        bool                  running;
-        volatile sig_atomic_t stop_requested;
-        volatile sig_atomic_t interrupt_intercepted;
-        struct sigaction      old_sigint, old_sigterm;
-    } sig;
 } AudioImpl;
 
 static AudioImpl audio = {.init = false};
@@ -203,24 +207,39 @@ static int AudioDriftCtrl_update(AudioDriftCtrl *d, double level_ms,
     d->avg_level_ms += DC_ALPHA * (level_ms - d->avg_level_ms);
     const double e   = d->avg_level_ms - DC_TARGET_BUFFER_LEVEL_MS; // [ms]
 
-    const double u = DC_KP * e + DC_KI * d->e_int; // [fps]
-
+    const double u_p = DC_KP * e, u_i = DC_KI * d->e_int; // [fps]
+    const double u       = u_p + u_i;
     const double u_apply = clamp(u, -DC_UMAX, DC_UMAX);
 
     // Anti-windup: integrate only if not saturated or if e and u of different
     // sign
     if (u == u_apply || (e * u < 0)) d->e_int += e * dt;
 
+    int correct      = 0;
     d->accum_frames += u_apply * dt;
     if (d->accum_frames >= +1.0) {
-        d->accum_frames -= 1;
-        return +1;
+        d->accum_frames -= 1.0;
+        correct          = +1;
+    } else if (d->accum_frames <= -1.0) {
+        d->accum_frames += 1.0;
+        correct          = -1;
     }
-    if (d->accum_frames <= -1.0) {
-        d->accum_frames += 1;
-        return -1;
+
+#ifdef DC_DEBUG
+    d->debug.t += dt;
+    if (correct) *((correct > 0) ? &d->debug.drops : &d->debug.dups) += 1;
+    if (d->debug.t >= 1.0 / DC_DEBUG_FREQ) {
+        fprintf(stderr,
+                "[Drift Control] level %5.2f ms   avg %5.2f ms   e %+5.2f ms  "
+                "|  P %+6.2f   I %+6.2f   u %+6.2f fps  |  drift ≈ %+6.1f ppm  "
+                "|  drop %d   dup %d\n",
+                level_ms, d->avg_level_ms, e, u_p, u_i, u_apply,
+                u_i / STREAM_RATE * 1e6, d->debug.drops, d->debug.dups);
+        memset(&d->debug, 0, sizeof(d->debug));
     }
-    return 0;
+#endif
+
+    return correct;
 }
 static void AudioDriftCtrl_reset(AudioDriftCtrl *d) {
     *d = (AudioDriftCtrl){

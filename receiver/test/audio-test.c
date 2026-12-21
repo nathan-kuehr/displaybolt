@@ -1,5 +1,5 @@
 // clang-format off
-// Build:  gcc -O2 -Wall test/audio_test.c audio.c tcp-conn.c -o audio_test $(pkg-config --cflags --libs alsa)
+// Build:  gcc -O2 -Wall test/audio-test.c audio.c tcp-conn.c -o audio_test $(pkg-config --cflags --libs alsa)
 // clang-format on
 
 #include "../audio.h"
