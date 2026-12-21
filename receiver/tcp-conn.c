@@ -7,7 +7,9 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -23,6 +25,7 @@ struct TCPServer {
 typedef struct TCPConnectionImpl {
     TCPConnection public;
     TCPServer    *server;
+    int           timeout_ms;
 } TCPConnectionImpl;
 
 
@@ -70,12 +73,30 @@ fail:
     sprintf(conn->service, "?");
 }
 
-static int waitReadable(TCPServer *s, int fd) {
+#define NO_DEADLINE ((int64_t) -1)
+
+/// @brief Monotonic time in ms, unaffected by changes to the system clock
+static int64_t nowMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/// @brief poll timeout for the time left until @p deadline_ms
+static int remainingMs(int64_t deadline_ms) {
+    if (deadline_ms == NO_DEADLINE) return -1;
+
+    int64_t left = deadline_ms - nowMs();
+    if (left <= 0) return 0;
+    return left > INT_MAX ? INT_MAX : (int) left;
+}
+
+static int waitReadable(TCPServer *s, int fd, int64_t deadline_ms) {
     struct pollfd fds[2] = {{.fd = fd, .events = POLLIN},
                             {.fd = s->wake_fd, .events = POLLIN}};
 
     while (!atomic_load(&s->stop_requested)) {
-        int n = poll(fds, 2, -1);
+        int n = poll(fds, 2, remainingMs(deadline_ms));
 
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -91,7 +112,7 @@ static int waitReadable(TCPServer *s, int fd) {
     return -ECANCELED;
 }
 static int awaitPeer(TCPServer *s) {
-    int r = waitReadable(s, s->ls);
+    int r = waitReadable(s, s->ls, NO_DEADLINE);
 
     if (r == 0) {
         r = accept(s->ls, NULL, NULL);
@@ -99,8 +120,9 @@ static int awaitPeer(TCPServer *s) {
     }
     return r;
 }
-static ssize_t awaitData(TCPConnectionImpl *c, uint8_t *dest, size_t n) {
-    ssize_t r = waitReadable(c->server, c->public.s);
+static ssize_t awaitData(TCPConnectionImpl *c, uint8_t *dest, size_t n,
+                         int64_t deadline_ms) {
+    ssize_t r = waitReadable(c->server, c->public.s, deadline_ms);
 
     if (r == 0) {
         r = read(c->public.s, dest, n);
@@ -162,11 +184,11 @@ int TCP_run(TCPServer *server, TCP_DispatchFn dispatch, void *data) {
     if (!server || !dispatch) return -EINVAL;
     if (atomic_exchange(&server->running, true)) return -EBUSY;
 
-    TCPConnectionImpl conn = {.server = server};
-
     int err = 0;
     while (!atomic_load(&server->stop_requested)) {
-        conn.public = (TCPConnection){.s = awaitPeer(server)};
+        TCPConnectionImpl conn = {.server = server, .timeout_ms = -1};
+
+        conn.public.s = awaitPeer(server);
         if (conn.public.s < 0) {
             if (conn.public.s == -ECANCELED) break;
             if (isAcceptRetryError(-conn.public.s)) continue;
@@ -198,9 +220,13 @@ int TCP_read(const TCPConnection *public, void *dest, size_t n) {
     TCPConnectionImpl *c = (TCPConnectionImpl *) public;
     if (!c || !dest) return -EINVAL;
 
+    // One deadline for the whole read, not per poll
+    int64_t deadline_ms =
+        (c->timeout_ms < 0) ? NO_DEADLINE : nowMs() + c->timeout_ms;
+
     uint8_t *cursor = dest;
     while (n > 0) {
-        ssize_t r = awaitData(c, cursor, n);
+        ssize_t r = awaitData(c, cursor, n, deadline_ms);
         if (r == 0) return -ECONNRESET; // Peer closed connection
         if (r < 0) return (int) r;
 
@@ -210,10 +236,10 @@ int TCP_read(const TCPConnection *public, void *dest, size_t n) {
     return 0;
 }
 
-int TCP_setReadTimeout(const TCPConnection *conn, uint32_t ms) {
-    if (!conn) return -EINVAL;
+int TCP_setReadTimeout(const TCPConnection *public, uint32_t ms) {
+    TCPConnectionImpl *c = (TCPConnectionImpl *) public;
+    if (!c) return -EINVAL;
 
-    struct timeval tv = {.tv_sec = ms / 1000, .tv_usec = (ms % 1000) * 1000};
-    return setsockopt(conn->s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) ? -errno
-                                                                        : 0;
+    c->timeout_ms = (ms == 0 || ms > INT_MAX) ? -1 : (int) ms;
+    return 0;
 }
