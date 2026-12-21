@@ -82,11 +82,13 @@ int TCP_dispatchConnection(uint16_t port, TCP_DispatchFn dispatch, void *data) {
 int TCP_read(const TCPConnection *conn, void *dest, size_t n) {
     if (!conn) return -EINVAL;
 
-    ssize_t r = recv(conn->s, dest, n, MSG_WAITALL);
-    if (r < 0) {
-        return -errno;
-    } else if ((size_t) r < n) {
-        return -ECONNRESET; // peer closed connection
+    uint8_t *cursor = dest;
+    while (n > 0) {
+        ssize_t r = recv(conn->s, cursor, n, MSG_WAITALL);
+        if (r == 0) return -ECONNRESET; // peer closed connection
+        if (r < 0) return -errno;       // EINTR, EAGAIN (timeout), …
+        cursor += r;
+        n      -= (size_t) r;
     }
     return 0;
 }
