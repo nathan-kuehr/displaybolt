@@ -66,8 +66,6 @@ void Display_stop(const Display *d);
 /// @param flag Must stay valid until Display_close or the next call; NULL =
 /// back to the display's own flag
 void Display_setStopFlag(const Display *d, atomic_bool *flag);
-/// @brief Returns the stop flag currently in use
-atomic_bool *Display_getStopFlag(const Display *d);
 
 /// @brief Copies a rectangle from @p shadow into the back buffer at the same
 /// position.
