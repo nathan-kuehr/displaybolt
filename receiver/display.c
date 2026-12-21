@@ -361,6 +361,10 @@ void Display_setStopFlag(const Display *public, atomic_bool *flag) {
     if (d && d->init)
         atomic_store(&d->sig.stop_flag, flag ? flag : &d->sig.own_stop);
 }
+atomic_bool *Display_getStopFlag(const Display *public) {
+    DisplayImpl *d = (DisplayImpl *) public;
+    return (d && d->init) ? atomic_load(&d->sig.stop_flag) : NULL;
+}
 
 int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
                  uint16_t dx, uint16_t dy) {
