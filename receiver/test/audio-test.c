@@ -1,9 +1,9 @@
 // clang-format off
-// Build:  gcc -O2 -Wall test/audio-test.c audio.c tcp-conn.c -o audio_test $(pkg-config --cflags --libs alsa)
+// Build:  cmake --build build --target audio_test   (in receiver/)
 // clang-format on
 
-#include "../audio.h"
-#include "../tcp-conn.h"
+#include "audio/audio.h"
+#include "net/tcp-conn.h"
 
 #include <stdbool.h>
 #include <stdio.h>

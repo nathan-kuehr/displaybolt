@@ -1,7 +1,7 @@
-// gcc -O2 -Wall *.c -o recv $(pkg-config --cflags --libs libdrm)
+// Build:  cmake --build build --target video_test   (in receiver/)
 
-#include "../display.h"
-#include "../tcp-conn.h"
+#include "display/display.h"
+#include "net/tcp-conn.h"
 
 #include <errno.h>
 #include <stdio.h>
