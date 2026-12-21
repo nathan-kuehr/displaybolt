@@ -1,5 +1,5 @@
-#include "display.h"
-#include "tcp-conn.h"
+#include "display/display.h"
+#include "net/tcp-conn.h"
 
 #include <errno.h>
 #include <stdio.h>
