@@ -17,6 +17,7 @@ option(AUDIO_DC_DEBUG "Print drift controller debug output" OFF)
 
 # --------- Packages ---------
 
+find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DRM  REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
@@ -38,10 +39,17 @@ if(AUDIO_DC_DEBUG)
     target_compile_definitions(displaybolt_audio PRIVATE AUDIO_DC_DEBUG)
 endif()
 
+add_library(displaybolt_protocol STATIC
+    src/protocol/protocol-video.c
+    src/protocol/protocol-audio.c)
+target_include_directories(displaybolt_protocol PUBLIC src)
+target_link_libraries(displaybolt_protocol PUBLIC
+    displaybolt_display displaybolt_audio displaybolt_net)
+
 # --------- Programs ---------
 
 add_executable(recv src/main.c)
-target_link_libraries(recv PRIVATE displaybolt_display displaybolt_audio displaybolt_net)
+target_link_libraries(recv PRIVATE displaybolt_protocol Threads::Threads)
 
 if(DISPLAYBOLT_BUILD_TESTS)
     add_executable(audio_test test/audio-test.c)
