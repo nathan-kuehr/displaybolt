@@ -1,187 +1,153 @@
+#include "audio/audio.h"
 #include "display/display.h"
 #include "net/tcp-conn.h"
+#include "protocol/protocol.h"
 
-#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* ---- Display and tiling ------------------------------------------------- */
+#define AUDIO_THREAD 0
+#define VIDEO_THREAD 1
+#define N_THREADS    2
 
-#define REFRESH_RATE   60                    // Hz
-#define FRAME_DURATION (1000 / REFRESH_RATE) // ms
+#define SIG_THREAD_END SIGUSR1 // worker -> main: "I'm done"
 
-#define W 2560 // display width in px
-#define H 1440 // display height in px
+static const char *const thread_name[N_THREADS] = {"Audio", "Video"};
 
-#define TILE_SIZE   32                         // tile edge in px
-#define TILE_WIDTH  (W / TILE_SIZE)            // tiles per row
-#define TILE_HEIGHT (H / TILE_SIZE)            // tiles per column
-#define TILE_NUMBER (TILE_WIDTH * TILE_HEIGHT) // tiles per frame
-#define TILE_BYTES                                                             \
-    (TILE_SIZE * TILE_SIZE * sizeof(Pixel)) // pixel data per tile
+static pthread_t  main_thread;
+static pthread_t  threads[N_THREADS];
+static TCPServer *server[N_THREADS] = {NULL, NULL};
 
-/// Pixel offset of tile (tx, ty)'s top-left corner in the shadow buffer
+static const Display *display = NULL;
+static const Audio   *audio   = NULL;
 
-/// @brief Pixel offset of tile ( @p tx, @p ty )'s top-left corner in the shadow
-/// buffer
-inline static size_t tile_offset(uint16_t tx, uint16_t ty) {
-    return ((size_t) ty * W + tx) * TILE_SIZE;
+
+/// @brief Wakes main's sigwait when a worker ends
+static void notify_main(void *ctx) {
+    pthread_kill(main_thread, SIG_THREAD_END);
 }
 
-/* ---- Protocol ----------------------------------------------------------- */
-
-#define DISPLAY_BOLT_PORT 7000
-
-#define MAGIC         "DPB1"
-#define is_magic(ptr) (memcmp(ptr, MAGIC, 4) == 0)
-
-/// @brief Precedes each packet
-typedef union PacketHeader {
-    uint32_t enc[3];
-    struct {
-        uint8_t  magic[sizeof(uint32_t)]; // always "DPB1"
-        uint32_t frame_id;                // running frame counter
-        uint32_t n_tiles;                 // number of tiles that follow
-    } dec;
-} PacketHeader;
-_Static_assert(sizeof(PacketHeader) == 12, "PacketHeader must be 12 bytes");
-
-/// Precedes each tile's data
-typedef union TileHeader {
-    uint32_t enc;
-    struct {
-        uint16_t tx; // tile column
-        uint16_t ty; // tile row
-    } dec;
-} TileHeader;
-_Static_assert(sizeof(TileHeader) == 4, "TileHeader must be 4 bytes");
-
-/* ---- Frame state -------------------------------------------------------- */
-
-
-typedef bool TileMap[TILE_WIDTH][TILE_HEIGHT];
-
-typedef struct FrameLoopContext {
-    const TCPConnection *tcp_conn; // current sender
-    uint8_t payload[TILE_NUMBER
-                    * (TILE_BYTES + sizeof(TileHeader))]; // raw packet body
-    Pixel   shadow[W * H];                                // full frame in RAM
-    uint8_t parity;   // which stale map is current
-    TileMap stale[2]; // changed tiles of the last two frames
-} FrameLoopContext;
-static FrameLoopContext ctx;
-
-/* ---- Frame loop callbacks ----------------------------------------------- */
-
-/// Copies one tile from the packet into the shadow buffer
-
-/// @brief Copies one tile from @p src into the shadow buffer at position ( @p
-/// tx, @p ty)
-inline static void blit_tile_to_shadow(const uint8_t *src, uint16_t tx,
-                                       uint16_t ty) {
-    Pixel *dest = ctx.shadow + tile_offset(tx, ty);
-
-    for (int i = 0; i < TILE_SIZE; i++) {
-        memcpy(dest, src, TILE_SIZE * sizeof(Pixel));
-        dest += W;
-        src  += TILE_SIZE * sizeof(Pixel);
-    }
-}
-/// @brief Update step: receives one packet and writes it to the shadow buffer.
-/// @return false when the connection ends or the packet is invalid.
-bool receive_packet(void *data) {
-    PacketHeader packet;
-    TileHeader   tile;
-
-    // Header
-    if (TCP_read(ctx.tcp_conn, packet.enc, sizeof packet)) return false;
-    if (!is_magic(packet.dec.magic) || packet.dec.n_tiles > TILE_NUMBER)
-        return false;
-
-    // All tiles
-    size_t to_read = (size_t) packet.dec.n_tiles * (TILE_BYTES + sizeof tile);
-    if (TCP_read(ctx.tcp_conn, ctx.payload, to_read)) return false;
-
-    // Fresh stale map
-    ctx.parity = !ctx.parity;
-    memset(ctx.stale[ctx.parity], 0, sizeof ctx.stale[ctx.parity]);
-
-    // Unpack to shadow
-    for (uint32_t i = 0; i < packet.dec.n_tiles; i++) {
-        const uint8_t *cursor =
-            ctx.payload + (size_t) i * (TILE_BYTES + sizeof tile);
-        memcpy(&tile.enc, cursor, sizeof tile);
-
-        if (tile.dec.tx < TILE_WIDTH && tile.dec.ty < TILE_HEIGHT) {
-            blit_tile_to_shadow(cursor + sizeof tile, tile.dec.tx, tile.dec.ty);
-            ctx.stale[ctx.parity][tile.dec.tx][tile.dec.ty] = true;
-        }
-    }
-    return true;
+/// @brief Stops all workers, also wakes blocked accept/read
+static void stop_all(void) {
+    Display_stop(display);
+    TCP_stop(server[AUDIO_THREAD]);
+    TCP_stop(server[VIDEO_THREAD]);
 }
 
-/// @brief Draw step: copies changed tiles into the back buffer.
-bool draw_to_display(const Display *d, uint64_t dt, void *data) {
-    (void) dt;
-    (void) data;
-
-    for (int ty = 0; ty < TILE_HEIGHT; ty++) {
-        for (int tx = 0; tx < TILE_WIDTH; tx++) {
-            if (ctx.stale[0][tx][ty] || ctx.stale[1][tx][ty]) {
-                if (Display_blit(d, ctx.shadow, tx * TILE_SIZE, ty * TILE_SIZE,
-                                 TILE_SIZE, TILE_SIZE)
-                    < 0)
-                    return false;
-            }
-        }
-    }
-    return true;
-}
-
-/* ---- Connection handling ------------------------------------------------ */
-
-/// @brief Runs the frame loop for one sender.
-bool dispatch_connection(const TCPConnection *conn, void *data) {
-    const Display *d = data;
-
-    printf("Connected: %s:%s\n", conn->peer, conn->service);
-    ctx.tcp_conn = conn;
-
-    // Abort after 10 missed frames
-    TCP_setReadTimeout(conn, 10 * FRAME_DURATION);
-
+static void *audio_thread_main(void *ctx) {
     int err;
-    if ((err = Display_takeControl(d)) != 0) {
-        errno = -err;
-        perror("Display_takeControl");
-    }
-    if ((err = Display_run(d, receive_packet, draw_to_display, NULL)) != 0) {
-        errno = -err;
-        perror("Display_run");
-    }
-    Display_yieldControl(d);
+    pthread_cleanup_push(notify_main, NULL);
 
-    ctx.tcp_conn = NULL;
-    printf("Disconnected.\n");
+    // Realtime priority against audio dropouts (needs root)
+    err = pthread_setschedparam(pthread_self(), SCHED_FIFO,
+                                &(struct sched_param){.sched_priority = 20});
+    if (err)
+        fprintf(stderr, "Audio thread: no realtime priority (%s)\n",
+                strerror(err));
 
-    // Keep serving unless the display failed or Ctrl+C was pressed
-    return err >= 0 && !Display_wasInterruptIntercepted(d);
+    err = TCP_run(server[AUDIO_THREAD], DPB_serveAudio, (void *) audio);
+
+    pthread_cleanup_pop(1);
+    return (void *) err;
 }
+
+static void *video_thread_main(void *ctx) {
+    int err;
+    pthread_cleanup_push(notify_main, NULL);
+
+    err = TCP_run(server[VIDEO_THREAD], DPB_serveVideo, (void *) display);
+
+    pthread_cleanup_pop(1);
+    return (void *) err;
+}
+
+static void *(*const thread_main[N_THREADS])(void *) = {
+    [AUDIO_THREAD] = audio_thread_main,
+    [VIDEO_THREAD] = video_thread_main,
+};
+
 
 int main(void) {
-    // Display must support exactly W x H, the tiling depends on it
-    const Display *d = Display_open((Display_Resolution){W, H});
-    if (!d || d->res.w != W || d->res.h != H) {
-        Display_close(d);
-        return 1;
+    bool had_error = false;
+    int  started   = 0;
+    int  err, sig;
+
+    main_thread = pthread_self();
+
+    // Block before any thread exists: all inherit it, only sigwait gets them
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIG_THREAD_END);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+
+    // Open devices
+    if (!(audio = Audio_open())) {
+        fprintf(stderr, "Cannot open sound card!\n");
+        had_error = true;
+        goto cleanup;
+    }
+    // Tiling needs exactly DPB_W x DPB_H
+    display = Display_open((Display_Resolution){DPB_W, DPB_H});
+    if (!display || display->res.w != DPB_W || display->res.h != DPB_H) {
+        fprintf(stderr, "Cannot open graphics card!\n");
+        had_error = true;
+        goto cleanup;
     }
 
-    // Serve senders one after another until Ctrl+C or an error
-    int err = TCP_dispatchConnection(DISPLAY_BOLT_PORT, dispatch_connection,
-                                     (void *) d);
-    if (err < 0 && err != -EINTR)
-        fprintf(stderr, "Server stopped: %s\n", strerror(-err));
+    // Open servers
+    server[AUDIO_THREAD] = TCP_open(DPB_AUDIO_PORT);
+    server[VIDEO_THREAD] = TCP_open(DPB_VIDEO_PORT);
+    if (!server[AUDIO_THREAD] || !server[VIDEO_THREAD]) {
+        fprintf(stderr, "Cannot open TCP server!\n");
+        had_error = true;
+        goto cleanup;
+    }
 
-    Display_close(d); // restores the original screen
-    return err < 0 && err != -EINTR;
+    // One stop flag for display and servers
+    atomic_bool *stop_flag = Display_getStopFlag(display);
+    TCP_setStopFlag(server[AUDIO_THREAD], stop_flag);
+    TCP_setStopFlag(server[VIDEO_THREAD], stop_flag);
+
+    // Start workers
+    for (; started < N_THREADS; started++) {
+        err =
+            pthread_create(&threads[started], NULL, thread_main[started], NULL);
+        if (err) {
+            fprintf(stderr, "Cannot create %s thread: %s\n",
+                    thread_name[started], strerror(err));
+            had_error = true;
+            break;
+        }
+    }
+
+    // Wait for Ctrl+C, SIGTERM or a worker ending
+    if (!had_error) sigwait(&set, &sig);
+    stop_all();
+
+    // Join started workers
+    for (int i = 0; i < started; i++) {
+        void *res;
+        pthread_join(threads[i], &res);
+
+        err = (int) (intptr_t) res;
+        if (err < 0) {
+            fprintf(stderr, "%s thread: %s\n", thread_name[i], strerror(-err));
+            had_error = true;
+        }
+    }
+
+cleanup:
+    // Only after join, NULL-safe
+    TCP_close(server[VIDEO_THREAD]);
+    TCP_close(server[AUDIO_THREAD]);
+    Display_close(display);
+    Audio_close(audio);
+    return had_error ? EXIT_FAILURE : EXIT_SUCCESS;
 }
