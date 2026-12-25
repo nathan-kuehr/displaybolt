@@ -1,5 +1,7 @@
-#include "display.h"
-#include "tcp-conn.h"
+// Build:  cmake --build build --target video_test   (in receiver/)
+
+#include "display/display.h"
+#include "net/tcp-conn.h"
 
 #include <errno.h>
 #include <stdio.h>
