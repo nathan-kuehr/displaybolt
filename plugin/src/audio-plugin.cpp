@@ -50,22 +50,17 @@ void AudioPlugin::setVisible(CFStringRef v) {
     }
 }
 CFPropertyListRef AudioPlugin::getDeviceUIDName() const {
-    static std::unordered_map<std::string, std::string> invalid_map = {
-        {"Name", "-"}, {"UID", "-"}
-    };
+    cfbridge::Dict map = {{"Name", "-"}, {"UID", "-"}};
 
     auto lock = std::shared_lock(mutex_);
     if (device_) {
-        std::unordered_map<std::string, std::string> map = {
-            {"Name", device_->GetName()}, {"UID", device_->GetDeviceUID()},
-        };
-        return cfbridge::as<CFPropertyListRef>(map);
-    } else {
-        return cfbridge::as<CFPropertyListRef>(invalid_map);
+        map = {{"Name", device_->GetName()}, {"UID", device_->GetDeviceUID()}};
     }
+    // No Ref here: the caller of a getter takes ownership
+    return cfbridge::as<CFPropertyListRef>(map);
 }
 void AudioPlugin::setDeviceUIDName(CFPropertyListRef v) {
-    auto map = cfbridge::as<std::unordered_map<std::string, std::string>>(v);
+    auto map = cfbridge::as<cfbridge::Dict>(v);
 
     if (map.count("Name") && map.count("UID")) {
         replaceDevice(map["Name"], map["UID"]);
