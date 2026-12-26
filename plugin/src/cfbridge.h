@@ -1,27 +1,38 @@
 #ifndef __CF_BRIDGE_H__
 #define __CF_BRIDGE_H__
 
+#include <memory>
 #include <string>
-#include <vector>
+#include <type_traits>
 #include <unordered_map>
+#include <vector>
+
 #include <CoreFoundation/CoreFoundation.h>
 
 
 namespace cfbridge {
 
+using Dict = std::unordered_map<std::string, std::string>;
+
+
+/// @brief Owns a CF object, releases it automatically, e.g. Ref<CFStringRef>
+struct Releaser {
+    void operator()(CFTypeRef v) const { CFRelease(v); }
+};
+template<class T>
+using Ref = std::unique_ptr<std::remove_pointer_t<T>, Releaser>;
+
 
 template<class T> bool is(CFTypeRef v) = delete;
-template<> inline bool is<bool>(CFTypeRef v) {
-    return v && CFGetTypeID(v) == CFBooleanGetTypeID();
-}
 template<> inline bool is<std::string>(CFTypeRef v) {
     return v && CFGetTypeID(v) == CFStringGetTypeID();
 }
-inline bool is_dict(CFTypeRef v) {
+template<> inline bool is<Dict>(CFTypeRef v) {
     return v && CFGetTypeID(v) == CFDictionaryGetTypeID();
 }
 
 
+/// @brief Converts C++ <-> CF. The caller has to release a returned CF object
 template<class T, class U> T as(const U &v) = delete;
 template<> inline bool       as(const CFStringRef &v) {
     return is<std::string>(v) && CFEqual(v, CFSTR("1"));
@@ -46,11 +57,9 @@ template<> inline std::string as(const CFStringRef &v) {
     }
     return buf.data();
 }
-template<>
-inline std::unordered_map<std::string, std::string> as(
-    const CFPropertyListRef &v) {
-    std::unordered_map<std::string, std::string> r;
-    if (!is_dict(v)) return r;
+template<> inline Dict as(const CFPropertyListRef &v) {
+    Dict r;
+    if (!is<Dict>(v)) return r;
 
     auto    dict = static_cast<CFDictionaryRef>(v);
     CFIndex n    = CFDictionaryGetCount(dict);
@@ -74,11 +83,12 @@ template<> inline CFStringRef as(const bool &v) {
     return CFStringCreateCopy(nullptr, v ? CFSTR("1") : CFSTR("0"));
 }
 template<> inline CFStringRef as(const std::string &v) {
-    return CFStringCreateWithCString(nullptr, v.c_str(), kCFStringEncodingUTF8);
+    auto s =
+        CFStringCreateWithCString(nullptr, v.c_str(), kCFStringEncodingUTF8);
+    // Invalid UTF-8 -> empty string, because CFRelease(nullptr) crashes
+    return s ? s : CFStringCreateCopy(nullptr, CFSTR(""));
 }
-template<>
-inline CFPropertyListRef as(
-    const std::unordered_map<std::string, std::string> &map) {
+template<> inline CFPropertyListRef as(const Dict &map) {
     std::vector<CFTypeRef> keys, vals;
 
     for (const auto &[k, v] : map) {
@@ -95,6 +105,11 @@ inline CFPropertyListRef as(
     for (auto v : vals) CFRelease(v);
 
     return dict;
+}
+
+/// @brief Like as(), but the CF object is released automatically
+template<class T, class U> Ref<T> make(const U &v) {
+    return Ref<T>(as<T>(v));
 }
 
 
