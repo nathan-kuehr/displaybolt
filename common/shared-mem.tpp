@@ -1,7 +1,7 @@
 #include <utility>
 
 template<class T, size_t N>
-inline SharedRingBuffer<T, N>::SharedRingBuffer(std::string_view name, Role role) : name_(name), role_(role), shared_(role == Role::Create ? Create(name_) : Open(name_)) {}
+inline SharedRingBuffer<T, N>::SharedRingBuffer(std::string_view name, Role role) : name_(name), role_(role), shared_(role == Role::Create ? create(name_) : open(name_)) {}
 
 template<class T, size_t N>
 inline SharedRingBuffer<T, N>::SharedRingBuffer(SharedRingBuffer &&rhs): name_(rhs.name_), role_(rhs.role_), shared_(std::exchange(rhs.shared_, nullptr)) {}
@@ -64,11 +64,23 @@ inline size_t SharedRingBuffer<T, N>::read(T*dest, size_t n) const noexcept {
     return n;
 }
 
+template<class T, size_t N>
+inline size_t SharedRingBuffer<T, N>::skipToLatest() const noexcept {
+    if (!valid()) return 0;
+
+    const uint64_t w = shared_->write_pos.load(std::memory_order_acquire);
+    const uint64_t r = shared_->read_pos.load(std::memory_order_relaxed);
+
+    // Nothing copied out -> just free all slots
+    shared_->read_pos.store(w, std::memory_order_release);
+    return w - r;
+}
+
 
 template<class T, size_t N>
-inline typename SharedRingBuffer<T, N>::Raw *SharedRingBuffer<T, N>::Create(const std::string &name) noexcept {
-    if (name.size() > SHM_NAME_MAX) {
-        std::cerr << "shared-mem: name too long (max " << SHM_NAME_MAX << "): " << name << std::endl;
+inline typename SharedRingBuffer<T, N>::Raw *SharedRingBuffer<T, N>::create(const std::string &name) noexcept {
+    if (name.size() > ShmNameMax) {
+        std::cerr << "shared-mem: name too long (max " << ShmNameMax << "): " << name << std::endl;
         return nullptr;
     }
 
@@ -104,7 +116,7 @@ inline typename SharedRingBuffer<T, N>::Raw *SharedRingBuffer<T, N>::Create(cons
 }
 
 template<class T, size_t N>
-inline typename SharedRingBuffer<T, N>::Raw *SharedRingBuffer<T, N>::Open(const std::string &name) noexcept {
+inline typename SharedRingBuffer<T, N>::Raw *SharedRingBuffer<T, N>::open(const std::string &name) noexcept {
     // Open shared memory device
     int fd = shm_open(name.c_str(), O_RDWR, 0);
     if (fd < 0) {
