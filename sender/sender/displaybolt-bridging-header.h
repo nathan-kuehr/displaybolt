@@ -2,6 +2,9 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
+#include "../../common/product.h"
+#include "../../common/protocol.h"
+
 @class CGVirtualDisplay;
 
 @interface CGVirtualDisplayDescriptor: NSObject

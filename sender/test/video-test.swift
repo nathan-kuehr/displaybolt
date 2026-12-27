@@ -6,14 +6,15 @@ import CoreMedia
 
 // MARK: - protocol
 
-let W = 2560, H = 1440
-let TILE_SIZE      = 32
-let TILE_WIDTH     = W / TILE_SIZE
-let TILE_HEIGHT    = H / TILE_SIZE
-let TILE_ROW_BYTES = TILE_SIZE * 4                 // 32 Pixel × 4 Byte BGRA
-let TILE_BYTES     = TILE_SIZE * TILE_ROW_BYTES
-let MAGIC          = Array("DPB1".utf8)
-let PORT: NWEndpoint.Port = 7000
+// Values come from common/protocol.h. C numbers arrive as Int32 -> Int
+let W = Int(DPB_W), H = Int(DPB_H)
+let TILE_SIZE      = Int(DPB_TILE_SIZE)
+let TILE_WIDTH     = Int(DPB_TILE_WIDTH)
+let TILE_HEIGHT    = Int(DPB_TILE_HEIGHT)
+let TILE_ROW_BYTES = Int(DPB_TILE_ROW_BYTES)
+let TILE_BYTES     = Int(DPB_TILE_BYTES)
+let MAGIC          = Array(DPB_VIDEO_MAGIC.utf8)
+let PORT           = NWEndpoint.Port(rawValue: UInt16(DPB_VIDEO_PORT))!
 precondition(MAGIC.count == 4, "MAGIC muss genau 4 ASCII-Zeichen haben")
 
 /*  packet:  [magic 4B][frameId u32][n_tiles u32]
@@ -49,7 +50,7 @@ if mode == .extend {
     let vd = CGVirtualDisplay(descriptor: desc)
     let settings = CGVirtualDisplaySettings()
     settings.hiDPI = 0
-    settings.modes = [CGVirtualDisplayMode(width: UInt(W), height: UInt(H), refreshRate: 60)]
+    settings.modes = [CGVirtualDisplayMode(width: UInt(W), height: UInt(H), refreshRate: CGFloat(DPB_REFRESH_RATE))]
     guard vd!.apply(settings) else { fatalError("Display-Einstellungen abgelehnt") }
     virtualDisplay = vd
 }
@@ -205,7 +206,7 @@ Task {
     cfg.height = H
     cfg.preservesAspectRatio = true
     cfg.pixelFormat = kCVPixelFormatType_32BGRA
-    cfg.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+    cfg.minimumFrameInterval = CMTime(value: 1, timescale: DPB_REFRESH_RATE)
     cfg.queueDepth = 4
     cfg.showsCursor = true
 

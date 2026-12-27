@@ -3,18 +3,19 @@
 
 #include <stdio.h>
 
-#define BLOCK 256
+_Static_assert(sizeof(AudioFrame) == DPB_CHANNELS * sizeof(AudioSample),
+               "AudioFrame must match protocol");
 
 bool DPB_serveAudio(const TCPConnection *conn, void *data) {
     const Audio *audio = (Audio *) data;
 
-    AudioFrame buf[BLOCK];
+    AudioFrame buf[DPB_AUDIO_BLOCK];
 
     printf("Connected: %s:%s\n", conn->peer, conn->service);
 
     int err;
     while ((err = TCP_read(conn, buf, sizeof buf)) == 0) {
-        if ((err = Audio_write(audio, buf, BLOCK)) < 0) {
+        if ((err = Audio_write(audio, buf, DPB_AUDIO_BLOCK)) < 0) {
             fprintf(stderr, "Audio_write failed: %d\n", err);
             break;
         }

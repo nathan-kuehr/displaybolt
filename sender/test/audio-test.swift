@@ -1,13 +1,14 @@
 
 // test.swift – streams a stereo test tone (raw S16LE, 48 kHz) to the DisplayBolt audio receiver.
 //
-// Usage:  swift test.swift [host] [port] [ppm]
+// Usage (in sender/test/):
+//   swift -import-objc-header ../../common/protocol.h audio-test.swift [host] [port] [ppm]
 //   host  receiver IP            (default 10.0.0.2)
 //   port  receiver audio port    (default 7001)
 //   ppm   artificial clock drift (default 0), e.g. 500 = send 0.05 % too fast
 //
 // Left channel 440 Hz, right channel 660 Hz – so you can check the channel order.
-// swift test.swift 10.0.0.2 7001
+// swift -import-objc-header ../../common/protocol.h audio-test.swift 10.0.0.2 7001
 
 import Foundation
 import Network
@@ -16,11 +17,11 @@ import Network
 
 let args   = CommandLine.arguments
 let host   = args.count > 1 ? args[1] : "10.0.0.2"
-let port   = NWEndpoint.Port(rawValue: UInt16(args.count > 2 ? args[2] : "7001") ?? 7001)!
+let port   = NWEndpoint.Port(rawValue: (args.count > 2 ? UInt16(args[2]) : nil) ?? UInt16(DPB_AUDIO_PORT))!
 let ppm    = args.count > 3 ? (Double(args[3]) ?? 0) : 0
 
-let rate           = 48_000.0
-let framesPerBlock = 256                     // ≈ 5.3 ms
+let rate           = Double(DPB_SAMPLE_RATE)
+let framesPerBlock = Int(DPB_AUDIO_BLOCK)    // ≈ 5.3 ms
 let freqL          = 440.0
 let freqR          = 660.0
 let amplitude      = 0.2 * Double(Int16.max) // -14 dBFS, not too loud

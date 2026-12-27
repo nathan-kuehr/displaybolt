@@ -1,5 +1,7 @@
 #include "audio.h"
 
+#include "common/protocol.h"
+
 #include <alsa/asoundlib.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,7 +13,7 @@
 // Audio device config
 #define ACCESS_FMT      SND_PCM_ACCESS_RW_INTERLEAVED
 #define SAMPLE_TYPE     SND_PCM_FORMAT_S16
-#define STREAM_RATE     48000
+#define STREAM_RATE     DPB_SAMPLE_RATE
 #define SOUND_CARD_PATH "plughw:0,0"
 
 #define PERIOD_TIME_MS 5
