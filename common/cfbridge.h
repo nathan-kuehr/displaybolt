@@ -12,18 +12,17 @@
 
 namespace cfbridge {
 
+// Only implemented string:string dicts
 using Dict = std::unordered_map<std::string, std::string>;
 
-
-/// @brief Owns a CF object, releases it automatically, e.g. Ref<CFStringRef>
-struct Releaser {
-    void operator()(CFTypeRef v) const { CFRelease(v); }
-};
+// Currently, only strings and property lists are ref types being worked with
 template<class T>
-using Ref = std::unique_ptr<std::remove_pointer_t<T>, Releaser>;
+constexpr bool isCFReferenceType =
+    std::is_same_v<T, CFStringRef> || std::is_same_v<T, CFPropertyListRef>;
 
 
-template<class T> bool is(CFTypeRef v) = delete;
+/// @brief Checks if @p v is of CF type equivalent to @p T
+template<class T> bool is(CFTypeRef v) = delete; // Non-impl
 template<> inline bool is<std::string>(CFTypeRef v) {
     return v && CFGetTypeID(v) == CFStringGetTypeID();
 }
@@ -78,7 +77,6 @@ template<> inline Dict as(const CFPropertyListRef &v) {
 
     return r;
 }
-
 template<> inline CFStringRef as(const bool &v) {
     return CFStringCreateCopy(nullptr, v ? CFSTR("1") : CFSTR("0"));
 }
@@ -107,11 +105,34 @@ template<> inline CFPropertyListRef as(const Dict &map) {
     return dict;
 }
 
+
+/// @brief Owns a CF object, releases it automatically, e.g. Ref<CFStringRef>
+/// This takes over CF references and implements auto release
+/// e.g. CFStringRef -> Ref<CFStringRef> (internally stored: __CFString)
+struct Releaser {
+    void operator()(CFTypeRef v) const { CFRelease(v); }
+};
+template<class T>
+using Ref = std::unique_ptr<std::remove_pointer_t<T>, Releaser>;
+
+/// @brief Checks if @p T is a specialization of Ref<>
+template<class T> constexpr bool isRef                               = false;
+template<class U> constexpr bool isRef<std::unique_ptr<U, Releaser>> = true;
+
+// Added support for auto-release refs
+template<class T> bool is(const Ref<CFTypeRef> &v) {
+    return is<T>(v.get());
+}
+// Added support for auto-release refs
+template<class T, class U> T as(const std::unique_ptr<U, Releaser> &v) {
+    return as<T, U *>(v.get());
+}
+
+
 /// @brief Like as(), but the CF object is released automatically
 template<class T, class U> Ref<T> make(const U &v) {
     return Ref<T>(as<T>(v));
 }
-
 
 } // namespace cfbridge
 
