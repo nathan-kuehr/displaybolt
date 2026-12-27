@@ -1,7 +1,6 @@
 #ifndef __PROTOCOL_H__
 #define __PROTOCOL_H__
 
-// Receiver side, the protocol itself is in common/protocol.h
 
 #include "common/protocol.h"
 #include "net/tcp-conn.h"
