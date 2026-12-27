@@ -1,10 +1,13 @@
 #include "bridge-device.h"
 
+#include "common/product.h"
+#include "common/protocol.h"
+
 namespace DPB {
 
 static aspl::DeviceParameters default_params = {
-    .Manufacturer = "nathankuehr",
-    .ModelUID     = "de.displaybolt.audio.model",
+    .Manufacturer = DPB_MANUFACTURER,
+    .ModelUID     = DPB_MODEL_UID,
     .SerialNumber = "",
     .FirmwareVersion = "",
     .IconURL = "", // TODO
@@ -13,8 +16,8 @@ static aspl::DeviceParameters default_params = {
     .CanBeDefault                = true,
     .CanBeDefaultForSystemSounds = true,
 
-    .SampleRate   = 48000,
-    .ChannelCount = 2,
+    .SampleRate   = DPB_SAMPLE_RATE,
+    .ChannelCount = DPB_CHANNELS,
 
     .Latency             = 0, // TODO: later impl feedback from receiver
     .SafetyOffset        = 0,

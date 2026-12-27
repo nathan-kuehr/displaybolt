@@ -4,8 +4,6 @@
 #include "audio-relay.h"
 #include "bridge-device.h"
 
-#include "common/magic.h"
-
 #include "aspl/Context.hpp"
 #include "aspl/Plugin.hpp"
 
@@ -19,13 +17,6 @@ using Plugin  = aspl::Plugin;
 
 class AudioPlugin: public Plugin {
 public:
-    static const AudioObjectPropertySelector InitializedProperty =
-        MAGIC_4CC("dpbi");
-    static const AudioObjectPropertySelector VisibleProperty = MAGIC_4CC("dpb"
-                                                                         "s");
-    static const AudioObjectPropertySelector DeviceUIDNameProperty =
-        MAGIC_4CC("dpbu");
-
     // Constructor
     AudioPlugin(std::shared_ptr<const Context> ctx);
 

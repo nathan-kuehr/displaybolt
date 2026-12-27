@@ -1,20 +1,22 @@
 #include "audio-plugin.h"
 #include "bridge-device.h"
 
-#include "cfbridge.h"
+#include "common/cfbridge.h"
+#include "common/product.h"
+#include "common/protocol.h"
 
 
 namespace DPB {
 
 AudioPlugin::AudioPlugin(std::shared_ptr<const aspl::Context> ctx):
-  aspl::Plugin(ctx, {.Manufacturer = "nathankuehr"}),
+  aspl::Plugin(ctx, {.Manufacturer = DPB_MANUFACTURER}),
   relay_(std::make_shared<AudioRelay>()),
   new_device_(BridgeDevice::makeFactory(ctx, relay_)),
   device_(nullptr),
   mutex_() {
-    RegisterCustomProperty(InitializedProperty, *this, &AudioPlugin::getInitialized);
-    RegisterCustomProperty(VisibleProperty, *this, &AudioPlugin::getVisible, &AudioPlugin::setVisible);
-    RegisterCustomProperty(DeviceUIDNameProperty, *this, &AudioPlugin::getDeviceUIDName, &AudioPlugin::setDeviceUIDName);
+    RegisterCustomProperty(DPB_PROP_INITIALIZED, *this, &AudioPlugin::getInitialized);
+    RegisterCustomProperty(DPB_PROP_VISIBLE, *this, &AudioPlugin::getVisible, &AudioPlugin::setVisible);
+    RegisterCustomProperty(DPB_PROP_DEVICE, *this, &AudioPlugin::getDeviceUIDName, &AudioPlugin::setDeviceUIDName);
 }
 
 void AudioPlugin::replaceDevice(const std::string &name, const std::string &uid)  {
