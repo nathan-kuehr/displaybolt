@@ -1,7 +1,8 @@
 #ifndef __TCP_CONN_H__
 #define __TCP_CONN_H__
 
-#include <stdatomic.h>
+#include "waker.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -39,14 +40,7 @@ int TCP_run(TCPServer *server, TCP_DispatchFn dispatch, void *data);
 /// @brief Terminates TCP_run, waking up a blocked accept or TCP_read
 /// @note Thread-safe and signal-safe
 /// @note Final: the server cannot be run again afterwards
-/// @note Sets the flag given to TCP_setStopFlag, if any
 void TCP_stop(TCPServer *server);
-/// @brief Uses @p flag as stop flag instead of the server's own one
-/// @param flag Must stay valid until TCP_close or the next call; NULL = back to
-/// the server's own flag
-void TCP_setStopFlag(TCPServer *server, atomic_bool *flag);
-/// @brief Returns the stop flag currently in use
-atomic_bool *TCP_getStopFlag(TCPServer *server);
 
 
 /// @brief Reads exactly @p n Bytes from open @p conn
@@ -56,6 +50,6 @@ int TCP_read(const TCPConnection *conn, void *dest, size_t n);
 /// @brief Causes TCP_read to abort with -ETIMEDOUT if no data arrives for @p ms
 /// @param ms Timeout in milliseconds; 0 = no timeout
 /// @return 0 or -errno
-int TCP_setReadTimeout(const TCPConnection *conn, uint32_t ms);
+int TCP_setReadTimeout(const TCPConnection *conn, Milliseconds timeout);
 
 #endif // __TCP_CONN_H__

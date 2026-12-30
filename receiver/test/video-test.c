@@ -17,7 +17,7 @@ inline static size_t tile_offset(uint16_t tx, uint16_t ty) {
     return ((size_t) ty * DPB_W + tx) * DPB_TILE_SIZE;
 }
 
-#define is_magic(ptr) (memcmp(ptr, DPB_VIDEO_MAGIC, 4) == 0)
+#define is_magic(m) ((m) == DPB_VIDEO_MAGIC)
 
 /* ---- Frame state -------------------------------------------------------- */
 

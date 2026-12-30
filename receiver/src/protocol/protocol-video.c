@@ -47,7 +47,7 @@ static bool receivePacket(void *data) {
     DPBTileHeader  tile;
 
     if (TCP_read(ctx.conn, packet.enc, sizeof packet)) return false;
-    if (!DPB_isMagic(packet.dec.magic, DPB_VIDEO_MAGIC)
+    if (packet.dec.magic != DPB_VIDEO_MAGIC
         || packet.dec.n_tiles > DPB_TILE_NUMBER)
         return false;
 
