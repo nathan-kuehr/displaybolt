@@ -50,7 +50,7 @@ final class VideoCapture: NSObject, SCStreamOutput {
     /// Network connection to receiver - video port
     private var conn: TCPConnection<VideoPacket>?
 
-    private var sendFullFrame = false
+    private var sendFullFrame = true
     private let display: VirtualDisplay
     private var stream: SCStream
 
@@ -64,11 +64,14 @@ final class VideoCapture: NSObject, SCStreamOutput {
         super.init()
 
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: Self.queue)
-        try await stream.startCapture()
-
         conn = .init(
-            host: info.address, port: info.port, onReady: { [weak self] in self?.resendFullFrame() }
+            host: info.address, port: UInt16(DPB_VIDEO_PORT),
+            onReady: { [weak self] in self?.resendFullFrame() }
         )
+        try await stream.startCapture()
+    }
+    deinit {
+        stream.stopCapture(completionHandler: { _ in })
     }
 
     /// Resends a full frame
@@ -162,6 +165,6 @@ final class VideoCapture: NSObject, SCStreamOutput {
             }
             try await Task.sleep(for: .milliseconds(200))
         }
-        fatalError("Display \(display.id) not found.")
+        throw SenderError.displayNotFound(id: display.id)
     }
 }

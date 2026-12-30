@@ -5,7 +5,23 @@
 //  Created by Nathan Kühr on 30.12.26.
 //
 
+import CoreGraphics
 import Foundation
+
+/// Errors that prevent a session from starting
+enum SenderError: Error, CustomStringConvertible {
+    case displayNotFound(id: CGDirectDisplayID)
+    case pluginUnavailable
+    case audioDeviceNotRegistered
+
+    var description: String {
+        switch self {
+        case .displayNotFound(let id): "Display \(id) not found"
+        case .pluginUnavailable: "Audio plugin is not installed or not ready"
+        case .audioDeviceNotRegistered: "Could not register the audio device in coreaudiod"
+        }
+    }
+}
 
 struct HostEntry: Codable {
     var serialNum: UInt32
@@ -52,7 +68,6 @@ struct HostEntry: Codable {
 
 struct SessionInfo {
     var address: String
-    var port: UInt16
 
     var name: String
     var id: String
@@ -71,8 +86,7 @@ struct SessionInfo {
 
 final class Session {
     private var videoCapture: VideoCapture?
-
-    private var videoTask: Task<Void, Never>?
+    private var audioRelay: AudioRelay?
 
     func start(with info: inout SessionInfo) async {
         // Make sure iMac is registered
@@ -85,5 +99,18 @@ final class Session {
             print("Failed to create screen capture handle: \(error)")
             return
         }
+        // Try to create audio handle
+        do {
+            audioRelay = try AudioRelay(info: info)
+        } catch {
+            videoCapture = nil
+            print("Failed to create audio relay handle: \(error)")
+            return
+        }
+    }
+
+    func stop() {
+        videoCapture = nil
+        audioRelay = nil
     }
 }

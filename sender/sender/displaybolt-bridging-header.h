@@ -4,7 +4,8 @@
 
 #include "../../common/product.h"
 #include "../../common/protocol.h"
-
+#include "../../plugin/client/plugin-client.h"
+#include "../../common/shared-mem.h"
 
 inline static uint32_t dpb_video_magic(void) {
     return DPB_VIDEO_MAGIC;
