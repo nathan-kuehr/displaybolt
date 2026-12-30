@@ -51,6 +51,7 @@ extension DPBAudioHeader: PacketHeader {
         h.dec.magic = dpb_audio_magic()
         h.dec.packet_id = Self.frameID.next()
         h.dec.n_frames = 0
+        return h
     }
 }
 extension DPBTileHeader {
@@ -93,13 +94,15 @@ extension Packet {
 
 enum Tile {
     typealias Header = DPBTileHeader
+    /// Tile column and row
+    typealias Coords = (tx: Int, ty: Int)
 
-    /// Size (side length) of an individual tile
+    /// Side length of a tile in px
     static let size = Int(DPB_TILE_SIZE)
 
-    /// Display width in number of tiles
+    /// Display width in tiles
     static let width = Int(dpb_tile_width())
-    /// Display height in number of tiles
+    /// Display height in tiles
     static let height = Int(dpb_tile_height())
     /// Number of tiles in the full display
     static let number = Int(dpb_tile_number())
@@ -107,15 +110,57 @@ enum Tile {
     /// Bytes per tile content
     static let bytes = Int(dpb_tile_bytes())
     /// Bytes per tile header + content
-    static let bytesWithHeader = MemoryLayout<DPBTileHeader>.size + bytes
+    static let bytesWithHeader = MemoryLayout<Header>.size + bytes
 
+    /// Display bounds in px
+    static let bounds = CGRect(x: 0, y: 0, width: Int(DPB_W), height: Int(DPB_H))
 
+    /// Offset of the tile's top-left corner in px
     static func offset(tx: Int, ty: Int, stride: Int = width * size) -> Int {
         return (tx + ty * stride) * size
     }
 
+    /// Index of the tile in a flat tile map
     static func index(tx: Int, ty: Int) -> Int {
-        return ty * Tile.width + tx
+        return ty * width + tx
+    }
+    /// Coordinates of the tile at an index, inverse of `index(tx:ty:)`
+    static func coords(at index: Int) -> Coords {
+        return (tx: index % width, ty: index / width)
+    }
+
+    /// Lists all tiles
+    static func listAll() -> [Coords] {
+        return (0..<number).map { coords(at: $0) }
+    }
+    /// Lists the tiles touched by the dirty rects, all tiles if nil
+    static func listFromDirty(_ dirty: [CGRect]?) -> [Coords] {
+        guard let dirty else { return listAll() }
+
+        var isDirty = [Bool](repeating: false, count: number)
+
+        for rect in dirty {
+            // Bound to display size
+            let r = rect.integral.intersection(bounds)
+            guard !r.isEmpty else { continue }
+
+            for ty in range(r.minY, r.maxY) {
+                for tx in range(r.minX, r.maxX) {
+                    isDirty[index(tx: tx, ty: ty)] = true
+                }
+            }
+        }
+        return list(where: isDirty)
+    }
+    /// Lists the tiles that are set in a flat tile map
+    static func list(where isSet: [Bool]) -> [Coords] {
+        return isSet.indices.filter { isSet[$0] }.map { coords(at: $0) }
+    }
+
+    /// Tile columns or rows touched by the px interval
+    private static func range(_ lower: CGFloat, _ upper: CGFloat) -> Range<Int> {
+        let size = CGFloat(size)
+        return Int(lower / size)..<Int((upper / size).rounded(.up))
     }
 }
 
@@ -149,10 +194,10 @@ struct VideoPacket: Packet {
         let todo = zip(old.updating, updating).map { $0 && !$1 }
 
         var r = self
-        withUnsafeBytes(of: old.body) { raw in
+        old.body.withUnsafeBytes { raw in
             for offset in stride(from: Self.headerSize, to: raw.count, by: Tile.bytesWithHeader) {
                 let h = raw.loadUnaligned(fromByteOffset: offset, as: DPBTileHeader.self)
-                let i = Int(h.dec.ty) * Tiles.Width + Int(h.dec.tx)
+                let i = h.index()
                 guard todo[i] else { continue }
 
                 r.body.append(contentsOf: raw[offset..<offset + Tile.bytesWithHeader])
@@ -172,7 +217,7 @@ struct AudioPacket: Packet {
 
     func merging(old: AudioPacket) -> AudioPacket {
         var r = old
-        r.body.append(self.body)
+        r.body.append(self.body.dropFirst(Self.headerSize))
         r.header.dec.n_frames &+= self.header.dec.n_frames
         return r
     }

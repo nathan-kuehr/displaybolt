@@ -39,15 +39,9 @@ final class TCPConnection<P: Packet> {
     private func enqueue(packet p: P) {
         // Allow execution only on network queue
         dispatchPrecondition(condition: .onQueue(queue))
-        guard let conn, isReady else { return }
 
-        // If we have pending data, merge
-        if busy {
-            if let old = pending {
-                pending = p.merging(old: old)
-            } else {
-                pending = p
-            }
+        guard let conn, isReady, !busy else {
+            addToPending(p)
             return
         }
 
@@ -113,5 +107,13 @@ final class TCPConnection<P: Packet> {
 
         self.conn = c
         c.start(queue: queue)
+    }
+
+    private func addToPending(_ p: P) {
+        if let old = pending {
+            pending = p.merging(old: old)
+        } else {
+            pending = p
+        }
     }
 }
