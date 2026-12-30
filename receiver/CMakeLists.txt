@@ -29,7 +29,7 @@ get_filename_component(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/.. ABSOLUTE)
 add_library(displaybolt_common INTERFACE)
 target_include_directories(displaybolt_common INTERFACE ${ROOT})
 
-add_library(displaybolt_net STATIC src/net/tcp-conn.c)
+add_library(displaybolt_net STATIC src/net/tcp-conn.c src/net/waker.c)
 target_include_directories(displaybolt_net PUBLIC src)
 
 add_library(displaybolt_display STATIC src/display/display.c)
