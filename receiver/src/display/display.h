@@ -1,7 +1,8 @@
 #ifndef __DISPLAY_H__
 #define __DISPLAY_H__
 
-#include <stdatomic.h>
+#include "common/protocol.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

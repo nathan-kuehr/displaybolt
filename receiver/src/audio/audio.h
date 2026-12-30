@@ -1,6 +1,9 @@
 #ifndef __AUDIO_H__
 #define __AUDIO_H__
 
+
+#include "common/protocol.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
