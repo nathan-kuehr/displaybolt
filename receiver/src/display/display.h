@@ -61,12 +61,6 @@ int Display_run(const Display *d, Display_UpdateFn update, Display_DrawFn draw,
 /// @brief Terminates Display_run after the current frame
 /// @note Thread-safe and signal-safe
 void Display_stop(const Display *d);
-/// @brief Uses @p flag as stop flag instead of the display's own one
-/// @param flag Must stay valid until Display_close or the next call; NULL =
-/// back to the display's own flag
-void Display_setStopFlag(const Display *d, atomic_bool *flag);
-/// @brief Returns the stop flag currently in use
-atomic_bool *Display_getStopFlag(const Display *d);
 
 /// @brief Copies a rectangle from @p shadow into the back buffer at the same
 /// position.
@@ -78,8 +72,7 @@ atomic_bool *Display_getStopFlag(const Display *d);
 /// @return 0 on success, -EINVAL on invalid arguments (e.g. off-screen).
 int Display_blit(const Display *d, const Pixel *shadow, uint16_t x, uint16_t y,
                  uint16_t dx, uint16_t dy);
-/// @brief Returns true if the stop flag is set (Display_stop or the flag given
-/// to Display_setStopFlag)
+/// @brief Returns true once Display_stop has been called
 /// @note Thread-safe
 bool Display_isStopRequested(const Display *d);
 
