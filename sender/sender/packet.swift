@@ -50,7 +50,7 @@ extension DPBAudioHeader: PacketHeader {
         var h = Self()
         h.dec.magic = dpb_audio_magic()
         h.dec.packet_id = Self.frameID.next()
-        h.dec.n_frames = 0
+        h.dec.n_samples = 0
         return h
     }
 }
@@ -215,10 +215,32 @@ struct AudioPacket: Packet {
     var header: DPBAudioHeader = .make()
     var body: Data = Self.emptyBody
 
+    /// Max. samples kept while the connection is blocked (0.5 s stereo)
+    private static let maxSamples = Int(DPB_SAMPLE_RATE * DPB_CHANNELS / 2)
+
     func merging(old: AudioPacket) -> AudioPacket {
         var r = old
         r.body.append(self.body.dropFirst(Self.headerSize))
-        r.header.dec.n_frames &+= self.header.dec.n_frames
+        r.header.dec.n_samples &+= self.header.dec.n_samples
+        r.dropOldest()
         return r
+    }
+
+    /// Adds a given number of samples to the bac of the packet
+    mutating func addSamples(from buffer: [AudioSample], num: UInt32) {
+        buffer[0..<Int(num)].withUnsafeBytes {
+            body.append(contentsOf: $0)
+        }
+        header.dec.n_samples &+= num
+        dropOldest()
+    }
+
+    /// Keeps only the newest maxSamples samples
+    private mutating func dropOldest() {
+        guard header.dec.n_samples > Self.maxSamples else { return }
+
+        // body starts with space for the header, so put it back in front
+        body = Self.emptyBody + body.suffix(Self.maxSamples * MemoryLayout<AudioSample>.size)
+        header.dec.n_samples = UInt32(Self.maxSamples)
     }
 }
