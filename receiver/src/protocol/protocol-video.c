@@ -40,7 +40,6 @@ inline static void blitTileToShadow(const uint8_t *src, uint16_t tx,
     }
 }
 
-
 /// @brief Update step: receives one packet into the shadow buffer
 static bool receivePacket(void *data) {
     DPBVideoHeader packet;
