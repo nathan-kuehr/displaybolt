@@ -15,3 +15,16 @@ repos:
         entry: clang-format -i
         language: system
         files: \.(c|h)$
+
+      - id: swift-format
+        name: swift-format
+        entry: swift format -i
+        language: system
+        files: \.swift$
+
+      - id: swift-lint
+        name: swift-lint
+        entry: swift format lint
+        language: system
+        files: \.swift$
+        verbose: true # show warnings although the hook passes

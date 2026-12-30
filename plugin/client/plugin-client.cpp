@@ -7,7 +7,9 @@
 
 namespace DPB {
 
-AudioPluginClient::AudioPluginClient(): plugin(getPluginID()) {}
+
+AudioPluginClient::AudioPluginClient(): plugin(getPluginID()), ring_buf_(std::make_unique<SharedAudioRingBuffer>(SharedAudioRingBuffer::Role::Open)) {}
+
 
 bool AudioPluginClient::visible() const noexcept  {
     return cfbridge::as<bool>(get<CFStringRef>(plugin, DPB_PROP_VISIBLE));
@@ -18,7 +20,7 @@ bool AudioPluginClient::visible(bool s) const noexcept {
 }
 
 bool AudioPluginClient::initialized() const noexcept {
-    return cfbridge::as<bool>(get<CFStringRef>(plugin, DPB_PROP_INITIALIZED));
+    return ring_buf_->valid() && plugin != kAudioObjectUnknown && cfbridge::as<bool>(get<CFStringRef>(plugin, DPB_PROP_INITIALIZED));
 }
 
 AudioObjectID AudioPluginClient::show(const std::string &name, const std::string &uid) const {

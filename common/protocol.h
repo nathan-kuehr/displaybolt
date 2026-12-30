@@ -9,7 +9,7 @@
 // --------- Video stream (network, little-endian) ---------
 
 #define DPB_VIDEO_PORT  7000
-#define DPB_VIDEO_MAGIC "DPBV"
+#define DPB_VIDEO_MAGIC MAGIC_4CC("dpbv")
 
 #define DPB_REFRESH_RATE 60                        // Hz
 #define DPB_FRAME_MS     (1000 / DPB_REFRESH_RATE) // ms
@@ -25,13 +25,17 @@
 #define DPB_TILE_ROW_BYTES  (DPB_TILE_SIZE * DPB_BYTES_PER_PIXEL) // one px row
 #define DPB_TILE_BYTES      (DPB_TILE_SIZE * DPB_TILE_ROW_BYTES)  // whole tile
 
+/// @brief Pixel data type
+typedef uint32_t Pixel;
+
+
 /// @brief Precedes each video packet
 typedef union DPBVideoHeader {
     uint32_t enc[3];
     struct {
-        uint8_t  magic[4]; // always DPB_VIDEO_MAGIC
-        uint32_t frame_id; // running frame counter
-        uint32_t n_tiles;  // number of tiles that follow
+        uint32_t magic;     // always DPB_VIDEO_MAGIC
+        uint32_t packet_id; // running frame counter
+        uint32_t n_tiles;   // number of tiles that follow
     } dec;
 } DPBVideoHeader;
 static_assert(sizeof(DPBVideoHeader) == 12, "DPBVideoHeader must be 12 bytes");
@@ -50,11 +54,28 @@ static_assert(sizeof(DPBTileHeader) == 4, "DPBTileHeader must be 4 bytes");
 // --------- Audio stream (network, little-endian) ---------
 
 #define DPB_AUDIO_PORT  7001
-#define DPB_AUDIO_MAGIC "DPBA"
+#define DPB_AUDIO_MAGIC MAGIC_4CC("dpba")
 
 #define DPB_SAMPLE_RATE 48000 // Hz
 #define DPB_CHANNELS    2     // left, right
 #define DPB_AUDIO_BLOCK 256   // frames per block
+
+/// @brief Audio sample (signed 16 bit, little-endian).
+typedef int16_t AudioSample;
+
+/// @brief Audio frame: one sample per channel (left, right).
+typedef AudioSample AudioFrame[2];
+
+/// @brief Precedes each video packet
+typedef union DPBAudioHeader {
+    uint32_t enc[3];
+    struct {
+        uint32_t magic;
+        uint32_t packet_id; // running frame counter
+        uint32_t n_samples; // number of samples that follow
+    } dec;
+} DPBAudioHeader;
+static_assert(sizeof(DPBAudioHeader) == 12, "DPBAudioHeader must be 12 bytes");
 
 // TODO : AUDIO HEADER DECODER UNION
 

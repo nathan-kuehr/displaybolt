@@ -6,8 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Pixel data type
-typedef uint32_t Pixel;
 
 /// @brief Resolution width x height
 typedef struct Display_Resolution {

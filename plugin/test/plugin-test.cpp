@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
         printf("Plugin found (ID %u) and created the shared memory\n",
                plugin.plugin);
     }
-    Ring ring(SharedAudioRingBuffer::AudioName, Ring::Role::Open);
+    Ring& ring = *plugin.ringBuffer();
     if (!ring.valid()) {
         printf("Cannot open the shared buffer - check permissions or if it's corrupt\n");
         return EXIT_FAILURE;

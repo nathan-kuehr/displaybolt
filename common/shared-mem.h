@@ -2,6 +2,7 @@
 #define __SHARED_MEM_H__
 
 #include "magic.h"
+#include "protocol.h"
 
 #include <algorithm>
 #include <atomic>
@@ -19,6 +20,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <swift/bridging>
 
 
 inline constexpr size_t ShmCacheLine = 128;
@@ -91,23 +94,17 @@ private:
 #include "shared-mem.tpp"
 
 
-#if defined(__swift__)                                                         \
-    && defined(__cplusplus) // Interop in swift sender -> open shared mem
-#define AUDIO_RING_BUFFER_ROLE Role::Open
-#elif defined(__cplusplus) // We are in the C++ plugin
-#define AUDIO_RING_BUFFER_ROLE Role::Create
-#endif // __cplusplus
-
 /// @brief
-class SharedAudioRingBuffer: public SharedRingBuffer<int16_t, 1 << 16> {
+class SWIFT_UNSAFE_REFERENCE SharedAudioRingBuffer
+: public SharedRingBuffer<AudioSample, 1 << 16> {
 public:
-    using SharedRingBuffer = SharedRingBuffer<int16_t, 1 << 16>;
+    using SharedRingBuffer = SharedRingBuffer<AudioSample, 1 << 16>;
 
     static constexpr std::string_view AudioName = "/displaybolt.audio";
 
     /// @brief
-    explicit SharedAudioRingBuffer()
-    : SharedRingBuffer(AudioName, AUDIO_RING_BUFFER_ROLE) {}
+    explicit SharedAudioRingBuffer(Role role)
+    : SharedRingBuffer(AudioName, role) {}
 };
 
 
