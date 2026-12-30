@@ -66,7 +66,10 @@ static void *video_thread_main(void *ctx) {
     return (void *) err;
 }
 
-static void *(*const thread_main[N_THREADS])(void *) = {
+/// @brief Thread entry, as pthread_create wants it
+typedef void *(*ThreadFn)(void *);
+
+static const ThreadFn thread_main[N_THREADS] = {
     [AUDIO_THREAD] = audio_thread_main,
     [VIDEO_THREAD] = video_thread_main,
 };
@@ -109,11 +112,6 @@ int main(void) {
         had_error = true;
         goto cleanup;
     }
-
-    // One stop flag for display and servers
-    atomic_bool *stop_flag = Display_getStopFlag(display);
-    TCP_setStopFlag(server[AUDIO_THREAD], stop_flag);
-    TCP_setStopFlag(server[VIDEO_THREAD], stop_flag);
 
     // Start workers
     for (; started < N_THREADS; started++) {
