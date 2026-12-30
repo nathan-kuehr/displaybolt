@@ -1,9 +1,10 @@
 #include "tcp-conn.h"
+#include "waker.h"
+#include "fd.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <poll.h>
-#include <sys/eventfd.h>
 #include <stdbool.h>
 #include <unistd.h>
 #include <errno.h>
@@ -18,24 +19,23 @@
 // TCP_stop may run in a signal handler, which is only safe with lock-free
 // atomics
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "atomic_bool must be lock-free");
-_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "pointers must be lock-free");
 
 struct TCPServer {
-    int         ls;                 // SOCK_NONBLOCK
-    int         wake_fd;            // eventfd, never read, always "ready"
-    atomic_bool running;            // TCP_run is active
-    atomic_bool own_stop;           // default stop flag
-    atomic_bool *_Atomic stop_flag; // &own_stop or TCP_setStopFlag
+    int         ls;
+    Waker       waker;
+    atomic_bool running;   // TCP_run is active
+    atomic_bool stop_flag; // set by TCP_stop
 };
 
+/// @brief Returns true if a stop has been requested on server @p s
 static bool stopRequested(TCPServer *s) {
-    return atomic_load(atomic_load(&s->stop_flag));
+    return atomic_load(&s->stop_flag);
 }
 
 typedef struct TCPConnectionImpl {
     TCPConnection public;
     TCPServer    *server;
-    int           timeout_ms;
+    Milliseconds  timeout;
 } TCPConnectionImpl;
 
 
@@ -43,11 +43,14 @@ static int createListeningSocket(uint16_t port) {
     int err, ls;
 
     // Create basic TCP/IPv4 listening socket
-    if ((ls = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0))
-        == -1) {
+    if ((ls = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
         err = errno;
         perror("socket");
         return -err;
+    }
+    if ((err = configureFd(ls))) {
+        close(ls);
+        return err;
     }
     // Reuse old address
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &(int){1}, sizeof(int));
@@ -83,56 +86,25 @@ fail:
     sprintf(conn->service, "?");
 }
 
-#define NO_DEADLINE ((int64_t) -1)
-
-/// @brief Monotonic time in ms, unaffected by changes to the system clock
-static int64_t nowMs(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-/// @brief poll timeout for the time left until @p deadline_ms
-static int remainingMs(int64_t deadline_ms) {
-    if (deadline_ms == NO_DEADLINE) return -1;
-
-    int64_t left = deadline_ms - nowMs();
-    if (left <= 0) return 0;
-    return left > INT_MAX ? INT_MAX : (int) left;
-}
-
-static int waitReadable(TCPServer *s, int fd, int64_t deadline_ms) {
-    struct pollfd fds[2] = {{.fd = fd, .events = POLLIN},
-                            {.fd = s->wake_fd, .events = POLLIN}};
-
-    while (!stopRequested(s)) {
-        int n = poll(fds, 2, remainingMs(deadline_ms));
-
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -errno;
-        } else if (n == 0) {
-            return -ETIMEDOUT;
-        } else {
-            // One fd readable
-            if (fds[0].revents) return 0;
-            break;
-        }
-    }
-    return -ECANCELED;
-}
 static int awaitPeer(TCPServer *s) {
-    int r = waitReadable(s, s->ls, NO_DEADLINE);
+    int r = Waker_wait(&(s->waker), s->ls);
 
     if (r == 0) {
-        r = accept(s->ls, NULL, NULL);
-        return (r < 0) ? -errno : r;
+        if ((r = accept(s->ls, NULL, NULL)) < 0) return -errno;
+
+        // Linux does not let r inherit from ls, so set fd options
+        int err = configureFd(r);
+        if (err) {
+            close(r);
+            return err;
+        }
     }
     return r;
 }
 static ssize_t awaitData(TCPConnectionImpl *c, uint8_t *dest, size_t n,
-                         int64_t deadline_ms) {
-    ssize_t r = waitReadable(c->server, c->public.s, deadline_ms);
+                         Milliseconds deadline) {
+    ssize_t r =
+        (ssize_t) Waker_waitUntil(&(c->server->waker), c->public.s, deadline);
 
     if (r == 0) {
         r = read(c->public.s, dest, n);
@@ -149,7 +121,9 @@ static bool isAcceptRetryError(int err) {
     case EPROTO:
     case ENOPROTOOPT:
     case EHOSTDOWN:
+#ifdef ENONET // Linux only
     case ENONET:
+#endif
     case EHOSTUNREACH:
     case EOPNOTSUPP:
     case ENETUNREACH:
@@ -169,16 +143,17 @@ TCPServer *TCP_open(uint16_t port) {
     if (!s) return NULL;
 
     atomic_init(&s->running, false);
-    atomic_init(&s->own_stop, false);
-    atomic_init(&s->stop_flag, &s->own_stop);
+    atomic_init(&s->stop_flag, false);
 
-    if ((s->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) < 0) {
-        perror("eventfd");
+    int err;
+    if ((err = Waker_init(&(s->waker))) < 0) {
+        errno = -err;
+        perror("Wake_init");
         free(s);
         return NULL;
     }
     if ((s->ls = createListeningSocket(port)) < 0) {
-        close(s->wake_fd);
+        Waker_close(&(s->waker));
         free(s);
         return NULL;
     }
@@ -187,7 +162,7 @@ TCPServer *TCP_open(uint16_t port) {
 void TCP_close(TCPServer *server) {
     if (!server) return;
     close(server->ls);
-    close(server->wake_fd);
+    Waker_close(&(server->waker));
     free(server);
 }
 
@@ -197,10 +172,11 @@ int TCP_run(TCPServer *server, TCP_DispatchFn dispatch, void *data) {
 
     int err = 0;
     while (!stopRequested(server)) {
-        TCPConnectionImpl conn = {.server = server, .timeout_ms = -1};
+        TCPConnectionImpl conn = {.server = server, .timeout = -1};
 
         conn.public.s = awaitPeer(server);
         if (conn.public.s < 0) {
+            // User abortion: break now so err stays 0
             if (conn.public.s == -ECANCELED) break;
             if (isAcceptRetryError(-conn.public.s)) continue;
             err = conn.public.s;
@@ -220,17 +196,10 @@ void TCP_stop(TCPServer *server) {
 
     int err = errno;
 
-    atomic_store(atomic_load(&server->stop_flag), true);
-    write(server->wake_fd, &(uint64_t){1}, sizeof(uint64_t));
+    atomic_store(&server->stop_flag, true);
+    Waker_wake(&(server->waker));
 
     errno = err;
-}
-void TCP_setStopFlag(TCPServer *server, atomic_bool *flag) {
-    if (!server) return;
-    atomic_store(&server->stop_flag, flag ? flag : &server->own_stop);
-}
-atomic_bool *TCP_getStopFlag(TCPServer *server) {
-    return server ? atomic_load(&server->stop_flag) : NULL;
 }
 
 int TCP_read(const TCPConnection *public, void *dest, size_t n) {
@@ -238,12 +207,12 @@ int TCP_read(const TCPConnection *public, void *dest, size_t n) {
     if (!c || !dest) return -EINVAL;
 
     // One deadline for the whole read, not per poll
-    int64_t deadline_ms =
-        (c->timeout_ms < 0) ? NO_DEADLINE : nowMs() + c->timeout_ms;
+    Milliseconds deadline = (c->timeout < 0) ? -1 : nowMs() + c->timeout;
 
     uint8_t *cursor = dest;
     while (n > 0) {
-        ssize_t r = awaitData(c, cursor, n, deadline_ms);
+        ssize_t r = awaitData(c, cursor, n, deadline);
+        if (r == -EAGAIN || r == -EWOULDBLOCK || r == -EINTR) continue;
         if (r == 0) return -ECONNRESET; // Peer closed connection
         if (r < 0) return (int) r;
 
@@ -253,10 +222,10 @@ int TCP_read(const TCPConnection *public, void *dest, size_t n) {
     return 0;
 }
 
-int TCP_setReadTimeout(const TCPConnection *public, uint32_t ms) {
+int TCP_setReadTimeout(const TCPConnection *public, Milliseconds timeout) {
     TCPConnectionImpl *c = (TCPConnectionImpl *) public;
     if (!c) return -EINVAL;
 
-    c->timeout_ms = (ms == 0 || ms > INT_MAX) ? -1 : (int) ms;
+    c->timeout = timeout > 0 ? timeout : -1;
     return 0;
 }
