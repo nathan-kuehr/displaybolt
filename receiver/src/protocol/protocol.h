@@ -9,13 +9,6 @@
 #include <stdint.h>
 #include <string.h>
 
-// --------- Helpers ---------
-
-/// @brief True if the first 4 bytes at @p p equal @p magic
-inline static bool DPB_isMagic(const void *p, const char *magic) {
-    return memcmp(p, magic, 4) == 0;
-}
-
 // --------- Receiver dispatcher functions ---------
 
 /// @brief Serves one video sender until it disconnects
