@@ -45,6 +45,12 @@ final class TCPConnection<P: Packet> {
             return
         }
 
+        // Send pending first if not
+        if let first = pending {
+            pending = nil
+            enqueue(packet: first)
+        }
+
         // Start sending
         busy = true
         conn.send(
@@ -58,7 +64,7 @@ final class TCPConnection<P: Packet> {
                 }
 
                 // Continue sending next if pending
-                if var next = pending {
+                if let next = pending {
                     pending = nil
                     enqueue(packet: next)
                 }
