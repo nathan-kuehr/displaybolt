@@ -80,11 +80,12 @@ extension Packet {
     static var emptyBody: Data { Data(count: headerSize) }
 
     /// Serializes the packet, preparing for sending over thunderbolt TCP/IP
-    mutating func serialize() -> Data {
-        withUnsafeBytes(of: self.header) {
-            body.replaceSubrange(0..<Self.headerSize, with: $0)
+    func serialize() -> Data {
+        var out = body
+        withUnsafeBytes(of: header) {
+            out.replaceSubrange(0..<Self.headerSize, with: $0)
         }
-        return body
+        return out
     }
 }
 
