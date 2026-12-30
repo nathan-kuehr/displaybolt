@@ -2,6 +2,7 @@
 #define __PLUGIN_CLIENT_H__
 
 #include "common/cfbridge.h"
+#include "common/shared-mem.h"
 
 #include <CoreAudio/CoreAudio.h>
 
@@ -42,6 +43,11 @@ public:
     /// @brief Sets the default output device, false on error
     static bool output(AudioObjectID device);
 
+    /// @brief Returns the ring buffer
+    inline SharedAudioRingBuffer *ringBuffer() const noexcept {
+        return ring_buf_.get();
+    }
+
 private:
     /// @brief Reads a property: Ref<T> for CF reference types, else optional<T>
     template<class T> static auto get(AudioObjectID id, Selector sel);
@@ -60,6 +66,9 @@ private:
 public:
     /// @brief ID of the plugin (0 if not installed)
     const AudioObjectID plugin;
+
+private:
+    std::unique_ptr<SharedAudioRingBuffer> ring_buf_;
 };
 
 template<class T>

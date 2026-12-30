@@ -4,12 +4,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief Audio sample (signed 16 bit, little-endian).
-typedef int16_t AudioSample;
-
-/// @brief Audio frame: one sample per channel (left, right).
-typedef AudioSample AudioFrame[2];
-
 /// @brief Read-only info about the opened audio device.
 typedef struct Audio {
     uint32_t rate; ///< Sample rate [Hz]

@@ -36,7 +36,8 @@ public:
 
 private:
     const std::unique_ptr<SharedAudioRingBuffer> shared_buf_ =
-        std::make_unique<SharedAudioRingBuffer>();
+        std::make_unique<SharedAudioRingBuffer>(
+            SharedAudioRingBuffer::Role::Create);
 };
 
 } // namespace DPB
