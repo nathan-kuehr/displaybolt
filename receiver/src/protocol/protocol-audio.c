@@ -1,7 +1,6 @@
 #include "protocol.h"
 #include "audio/audio.h"
 
-#include <errno.h>
 #include <stdio.h>
 
 // The sender transmits continuously, even during silence
@@ -15,16 +14,6 @@ typedef struct AudioContext {
     AudioFrame block[DPB_AUDIO_BLOCK];
     size_t     filled; // frames in block
 } AudioContext;
-
-int DPB_readAudioHeader(const TCPConnection *conn, DPBAudioHeader *header) {
-    int err = TCP_read(conn, header->enc, sizeof *header);
-    if (err) return err;
-
-    if (header->dec.magic != DPB_AUDIO_MAGIC
-        || header->dec.n_samples % DPB_CHANNELS != 0)
-        return -EPROTO;
-    return 0;
-}
 
 static int handlePayload(const TCPConnection *conn, void *data,
                          const DPBAudioHeader *header) {

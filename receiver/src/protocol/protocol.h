@@ -5,6 +5,7 @@
 #include "common/protocol.h"
 #include "net/tcp-conn.h"
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -13,8 +14,27 @@
 
 /// @brief Reads and checks the next packet header
 /// @return 0, -EPROTO if the header is invalid, otherwise see TCP_read
-int DPB_readVideoHeader(const TCPConnection *conn, DPBVideoHeader *header);
-int DPB_readAudioHeader(const TCPConnection *conn, DPBAudioHeader *header);
+inline static int DPB_readVideoHeader(const TCPConnection *conn,
+                                      DPBVideoHeader      *header) {
+    int err = TCP_read(conn, header->enc, sizeof *header);
+    if (err) return err;
+
+    if (header->dec.magic != DPB_VIDEO_MAGIC
+        || header->dec.n_tiles > DPB_TILE_NUMBER)
+        return -EPROTO;
+    return 0;
+}
+
+inline static int DPB_readAudioHeader(const TCPConnection *conn,
+                                      DPBAudioHeader      *header) {
+    int err = TCP_read(conn, header->enc, sizeof *header);
+    if (err) return err;
+
+    if (header->dec.magic != DPB_AUDIO_MAGIC
+        || header->dec.n_samples % DPB_CHANNELS != 0)
+        return -EPROTO;
+    return 0;
+}
 
 // --------- Receiver dispatcher functions ---------
 

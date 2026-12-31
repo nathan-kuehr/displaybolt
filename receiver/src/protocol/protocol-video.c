@@ -1,7 +1,6 @@
 #include "protocol.h"
 #include "display/display.h"
 
-#include <errno.h>
 #include <stdio.h>
 
 _Static_assert(sizeof(Pixel) == DPB_BYTES_PER_PIXEL, "Pixel size must match "
@@ -38,16 +37,6 @@ inline static void blitTileToShadow(const uint8_t *src, uint16_t tx,
         dest += DPB_W;
         src  += DPB_TILE_SIZE * sizeof(Pixel);
     }
-}
-
-int DPB_readVideoHeader(const TCPConnection *conn, DPBVideoHeader *header) {
-    int err = TCP_read(conn, header->enc, sizeof *header);
-    if (err) return err;
-
-    if (header->dec.magic != DPB_VIDEO_MAGIC
-        || header->dec.n_tiles > DPB_TILE_NUMBER)
-        return -EPROTO;
-    return 0;
 }
 
 static int handlePayload(const TCPConnection *conn, void *data,
