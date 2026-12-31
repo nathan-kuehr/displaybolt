@@ -40,32 +40,52 @@ inline static void blitTileToShadow(const uint8_t *src, uint16_t tx,
     }
 }
 
-/// @brief Update step: receives one packet into the shadow buffer
-static bool receivePacket(void *data) {
-    DPBVideoHeader packet;
-    DPBTileHeader  tile;
+int DPB_readVideoHeader(const TCPConnection *conn, DPBVideoHeader *header) {
+    int err = TCP_read(conn, header->enc, sizeof *header);
+    if (err) return err;
 
-    if (TCP_read(ctx.conn, packet.enc, sizeof packet)) return false;
-    if (packet.dec.magic != DPB_VIDEO_MAGIC
-        || packet.dec.n_tiles > DPB_TILE_NUMBER)
-        return false;
+    if (header->dec.magic != DPB_VIDEO_MAGIC
+        || header->dec.n_tiles > DPB_TILE_NUMBER)
+        return -EPROTO;
+    return 0;
+}
+
+static int handlePayload(const TCPConnection *conn, void *data,
+                         const DPBVideoHeader *header) {
+    VideoContext *ctx = data;
+    DPBTileHeader tile;
 
     size_t to_read =
-        (size_t) packet.dec.n_tiles * (DPB_TILE_BYTES + sizeof tile);
-    if (TCP_read(ctx.conn, ctx.payload, to_read)) return false;
+        (size_t) header->dec.n_tiles * (DPB_TILE_BYTES + sizeof tile);
+    int err = TCP_read(conn, ctx->payload, to_read);
+    if (err) return err;
 
-    ctx.parity = !ctx.parity;
-    memset(ctx.stale[ctx.parity], 0, sizeof ctx.stale[ctx.parity]);
+    ctx->parity = !ctx->parity;
+    memset(ctx->stale[ctx->parity], 0, sizeof ctx->stale[ctx->parity]);
 
-    for (uint32_t i = 0; i < packet.dec.n_tiles; i++) {
+    for (uint32_t i = 0; i < header->dec.n_tiles; i++) {
         const uint8_t *cursor =
-            ctx.payload + (size_t) i * (DPB_TILE_BYTES + sizeof tile);
+            ctx->payload + (size_t) i * (DPB_TILE_BYTES + sizeof tile);
         memcpy(&tile.enc, cursor, sizeof tile);
 
         if (tile.dec.tx < DPB_TILE_WIDTH && tile.dec.ty < DPB_TILE_HEIGHT) {
             blitTileToShadow(cursor + sizeof tile, tile.dec.tx, tile.dec.ty);
-            ctx.stale[ctx.parity][tile.dec.tx][tile.dec.ty] = true;
+            ctx->stale[ctx->parity][tile.dec.tx][tile.dec.ty] = true;
         }
+    }
+    return 0;
+}
+
+/// @brief Update step: receives one packet into the shadow buffer
+static bool receivePacket(void *data) {
+    VideoContext  *ctx = data;
+    DPBVideoHeader header;
+
+    int err;
+    if ((err = DPB_readVideoHeader(ctx->conn, &header))
+        || (err = handlePayload(ctx->conn, ctx, &header))) {
+        fprintf(stderr, "Video receive: %s\n", strerror(-err));
+        return false;
     }
     return true;
 }
@@ -96,7 +116,7 @@ bool DPB_serveVideo(const TCPConnection *conn, void *data) {
     int err;
     if ((err = Display_takeControl(d)) != 0) {
         fprintf(stderr, "Display_takeControl: %s\n", strerror(-err));
-    } else if ((err = Display_run(d, receivePacket, drawTiles, NULL)) != 0) {
+    } else if ((err = Display_run(d, receivePacket, drawTiles, &ctx)) != 0) {
         fprintf(stderr, "Display_run: %s\n", strerror(-err));
     }
     Display_yieldControl(d);
