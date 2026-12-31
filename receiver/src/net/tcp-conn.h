@@ -7,6 +7,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define TCP_PEERNAME_BUFSIZE 50
 #define TCP_SERVICE_BUFSIZE  10
 
@@ -51,5 +55,9 @@ int TCP_read(const TCPConnection *conn, void *dest, size_t n);
 /// @param ms Timeout in milliseconds; 0 = no timeout
 /// @return 0 or -errno
 int TCP_setReadTimeout(const TCPConnection *conn, Milliseconds timeout);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // __TCP_CONN_H__
