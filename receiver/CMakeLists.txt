@@ -64,6 +64,5 @@ if(DISPLAYBOLT_BUILD_TESTS)
         displaybolt_common displaybolt_audio displaybolt_net)
 
     add_executable(video_test test/video-test.c)
-    target_link_libraries(video_test PRIVATE
-        displaybolt_common displaybolt_display displaybolt_net)
+    target_link_libraries(video_test PRIVATE displaybolt_protocol)
 endif()
