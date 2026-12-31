@@ -58,7 +58,7 @@ static_assert(sizeof(DPBTileHeader) == 4, "DPBTileHeader must be 4 bytes");
 
 #define DPB_SAMPLE_RATE 48000 // Hz
 #define DPB_CHANNELS    2     // left, right
-#define DPB_AUDIO_BLOCK 256   // frames per block
+#define DPB_AUDIO_BLOCK 256   // frames per block ~ 5 ms
 
 /// @brief Audio sample (signed 16 bit, little-endian).
 typedef int16_t AudioSample;
@@ -76,8 +76,6 @@ typedef union DPBAudioHeader {
     } dec;
 } DPBAudioHeader;
 static_assert(sizeof(DPBAudioHeader) == 12, "DPBAudioHeader must be 12 bytes");
-
-// TODO : AUDIO HEADER DECODER UNION
 
 // --------- Audio plugin (properties, through coreaudiod) ---------
 

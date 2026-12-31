@@ -18,7 +18,7 @@ final class AudioRelay {
     private var conn: TCPConnection<AudioPacket>?
 
     static let packetDurationNs: UInt64 = 2_000_000  // = 2 ms ~ 2 * 96 frames
-    static let maxPacketSize: Int = 256
+    static let maxPacketSize: Int = 128 * Int(DPB_CHANNELS)  // 128 frames
 
     private var buffer = [AudioSample](repeating: 0, count: maxPacketSize)
 

@@ -9,6 +9,13 @@
 #include <stdint.h>
 #include <string.h>
 
+// --------- Packet headers ---------
+
+/// @brief Reads and checks the next packet header
+/// @return 0, -EPROTO if the header is invalid, otherwise see TCP_read
+int DPB_readVideoHeader(const TCPConnection *conn, DPBVideoHeader *header);
+int DPB_readAudioHeader(const TCPConnection *conn, DPBAudioHeader *header);
+
 // --------- Receiver dispatcher functions ---------
 
 /// @brief Serves one video sender until it disconnects

@@ -34,7 +34,7 @@ target_include_directories(displaybolt_net PUBLIC src)
 
 add_library(displaybolt_display STATIC src/display/display.c)
 target_include_directories(displaybolt_display PUBLIC src)
-target_link_libraries(displaybolt_display PUBLIC PkgConfig::DRM)
+target_link_libraries(displaybolt_display PUBLIC PkgConfig::DRM displaybolt_common)
 
 add_library(displaybolt_audio STATIC src/audio/audio.c)
 target_include_directories(displaybolt_audio PUBLIC src)
