@@ -41,6 +41,28 @@ struct VirtualDisplay {
         self.info = info
         self.id = display.displayID
     }
+
+    /// Extends the desktop, if macOS restored this display as a mirror
+    ///
+    /// macOS remembers the arrangement per vendor, product and serial number.
+    /// A mirroring display is inactive and never listed by ScreenCaptureKit.
+    func extendIfMirrored() {
+        guard CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay else { return }
+
+        let main = CGMainDisplayID()
+        let bounds = CGDisplayBounds(main)
+
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success else { return }
+
+        // Set the origins, otherwise this display would become the main one
+        CGConfigureDisplayMirrorOfDisplay(cfg, id, kCGNullDirectDisplay)
+        CGConfigureDisplayOrigin(cfg, main, 0, 0)
+        CGConfigureDisplayOrigin(cfg, id, Int32(bounds.maxX), Int32(bounds.minY))
+
+        let err = CGCompleteDisplayConfiguration(cfg, .forSession)
+        if err != .success { print("Failed to extend display \(id): \(err.rawValue)") }
+    }
 }
 
 
@@ -159,6 +181,7 @@ final class VideoCapture: NSObject, SCStreamOutput {
     /// Finds the SC display associated to the given virtual display
     private static func findSCDisplay(of display: VirtualDisplay) async throws -> SCDisplay {
         for _ in 0..<50 {
+            display.extendIfMirrored()
             let content = try await SCShareableContent.current
             if let h = content.displays.first(where: { $0.displayID == display.id }) {
                 return h
